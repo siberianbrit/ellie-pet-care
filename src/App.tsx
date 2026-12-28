@@ -18,6 +18,30 @@ type WeightEntry = { id: string; date: string; value: number }
 const STORE = 'ellie-pet-care-v2'
 const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}` }
 const plusDays = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate()+days); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}` }
+const plusMonths = (date: string, months: number) => {
+  const [year, month, day] = date.split('-').map(Number)
+  const target = new Date(year, month - 1 + months, 1, 12)
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate()
+  target.setDate(Math.min(day, lastDay))
+  return `${target.getFullYear()}-${String(target.getMonth()+1).padStart(2,'0')}-${String(target.getDate()).padStart(2,'0')}`
+}
+const nextMedicationDate = (med: Medication): string | null => {
+  const history = [...(med.doseHistory || [])].sort((a, b) => a.date.localeCompare(b.date))
+  const lastDate = history[history.length - 1]?.date || med.lastGiven
+  if (!lastDate) return null
+  if (med.id === 'simparica') {
+    const doseCount = Math.max(history.length, med.lastGiven ? 1 : 0)
+    return plusMonths(lastDate, doseCount % 2 === 1 ? 1 : 2)
+  }
+  if (med.id === 'guard-m' || med.id === 'drontal') return plusMonths(lastDate, 3)
+  return plusDays(lastDate, med.intervalDays)
+}
+const medicationScheduleLabel = (med: Medication) => {
+  if (med.id === 'simparica') return '2 months on · 1 month pause'
+  if (med.id === 'guard-m') return 'Every 3 months · Simparica pause month'
+  if (med.id === 'drontal') return 'Every 3 calendar months'
+  return `Every ${med.intervalDays} days`
+}
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2,8)}`
 const initialMeds: Medication[] = [
   { id: 'simparica', name: 'Simparica', intervalDays: 60, lastGiven: '', doseHistory: [] },
@@ -214,30 +238,38 @@ export default function App() {
   }, [data, user, cloudReady])
   const update = (patch: Partial<typeof data>) => setData((d: typeof data) => ({ ...d, ...patch }))
   const medicationEvents = useMemo(() => data.meds.flatMap(m => {
-    if (!m.lastGiven) return []
-    const firstDue = plusDays(m.lastGiven, m.intervalDays)
-    const overdue = firstDue < todayISO()
-      ? [{ id: `next-${m.id}-overdue`, title: m.name, date: firstDue, kind: 'Medication' as EventKind, note: 'Overdue dose' }]
-      : []
-    let nextDue = firstDue
-    let safety = 0
-    while (nextDue < todayISO() && safety < 5000) {
-      nextDue = plusDays(nextDue, m.intervalDays)
-      safety++
+    const firstDue = nextMedicationDate(m)
+    if (!firstDue) return []
+    const dates: string[] = []
+    let due = firstDue
+    for (let index = 0; index < 6; index++) {
+      dates.push(due)
+      if (m.id === 'simparica') {
+        const previousDoseCount = Math.max((m.doseHistory || []).length, m.lastGiven ? 1 : 0) + index
+        due = plusMonths(due, previousDoseCount % 2 === 1 ? 2 : 1)
+      } else if (m.id === 'guard-m' || m.id === 'drontal') {
+        due = plusMonths(due, 3)
+      } else {
+        due = plusDays(due, m.intervalDays)
+      }
     }
-    const future = Array.from({ length: 5 }, (_, index) => {
-      const date = plusDays(nextDue, m.intervalDays * index)
-      return { id: `next-${m.id}-${index}`, title: m.name, date, kind: 'Medication' as EventKind, note: 'Scheduled dose' }
-    })
-    return [...overdue, ...future]
+    return dates.map((date, index) => ({
+      id: `next-${m.id}-${index}`,
+      title: m.name,
+      date,
+      kind: 'Medication' as EventKind,
+      note: date < todayISO() ? 'Overdue dose' : 'Scheduled dose',
+    }))
   }), [data.meds])
   const doseEvents = useMemo(() => data.meds.flatMap(m => m.doseHistory.map(d => ({
     id: `dose-${m.id}-${d.id}`, title: m.name, date: d.date, kind: 'Medication' as EventKind, note: d.estimated ? 'Estimated historical dose' : 'Dose recorded', done: true,
   }))), [data.meds])
   const allEvents = useMemo(() => [...data.events, ...doseEvents, ...medicationEvents], [data.events, doseEvents, medicationEvents])
   const selectedEvents = allEvents.filter(e => e.date === selectedDate).sort((a,b) => a.title.localeCompare(b.title))
-  const dueMeds = data.meds.filter(m => m.lastGiven && plusDays(m.lastGiven, m.intervalDays) <= todayISO())
-    .sort((a,b) => plusDays(a.lastGiven,a.intervalDays).localeCompare(plusDays(b.lastGiven,b.intervalDays)))
+  const dueMeds = data.meds.filter(m => {
+    const nextDue = nextMedicationDate(m)
+    return nextDue !== null && nextDue <= todayISO()
+  }).sort((a,b) => (nextMedicationDate(a) || '').localeCompare(nextMedicationDate(b) || ''))
   const upcoming = allEvents.filter(e => e.date >= todayISO() || e.id.startsWith('next-'))
     .sort((a,b) => a.date.localeCompare(b.date)).slice(0,5)
   const nav: { name: Tab; icon: typeof House }[] = [ { name: 'Home', icon: House }, { name: 'Meds', icon: Pill }, { name: 'Calendar', icon: CalendarDays }, { name: 'Care', icon: Heart }, { name: 'Profile', icon: UserRound } ]
@@ -320,14 +352,14 @@ export default function App() {
         <div className="section-heading"><div><span className="eyebrow">A LITTLE ROUTINE</span><h2>Today's care</h2></div><span className="date-chip">{formatDate(todayISO())}</span></div>
         <GlassCard className="routine-card"><div className="routine-row"><div className="feature-icon sage"><Sparkles size={19}/></div><div className="row-copy"><strong>Teeth cleaning</strong><small>Every 2 days · last marked {data.teethDone ? formatDate(data.teethDone) : 'not recorded'}</small></div><button className={`small-action ${data.teethHistory.includes(todayISO()) ? 'done' : ''}`} onClick={toggleTeeth}>{data.teethHistory.includes(todayISO()) ? <><CircleCheck size={14}/> Done</> : 'Complete'}</button></div><div className="soft-divider"/><button className="routine-row row-button" onClick={() => setTab('Meds')}><div className="feature-icon sand"><Pill size={19}/></div><div className="row-copy"><strong>Medications</strong><small>{data.meds.length} medications · view schedule</small></div><ChevronRight className="row-chevron" size={18}/></button></GlassCard>
         {storageWarning && <p className="page-note">Could not save changes in this browser. Storage may be full; try using a smaller photo.</p>}
-        {dueMeds.length > 0 && <GlassCard className="coming-card"><div className="section-heading"><div><span className="eyebrow">MEDICATION REMINDER</span><h2>Due today or overdue</h2></div></div>{dueMeds.map(m => { const due = plusDays(m.lastGiven,m.intervalDays); const alreadyGiven = m.doseHistory.some(d => d.date === todayISO()); return <div className="routine-row" key={m.id}><div className="feature-icon sand"><Pill size={18}/></div><div className="row-copy"><strong>{m.name}</strong><small>{due < todayISO() ? `Overdue since ${formatDate(due)}` : 'Due today'}</small></div><button className={`small-action ${alreadyGiven?'done':''}`} disabled={alreadyGiven} onClick={() => markGiven(m)}>{alreadyGiven ? 'Given' : 'Given today'}</button></div>})}</GlassCard>}
+        {dueMeds.length > 0 && <GlassCard className="coming-card"><div className="section-heading"><div><span className="eyebrow">MEDICATION REMINDER</span><h2>Due today or overdue</h2></div></div>{dueMeds.map(m => { const due = nextMedicationDate(m) || todayISO(); const alreadyGiven = m.doseHistory.some(d => d.date === todayISO()); return <div className="routine-row" key={m.id}><div className="feature-icon sand"><Pill size={18}/></div><div className="row-copy"><strong>{m.name}</strong><small>{due < todayISO() ? `Overdue since ${formatDate(due)}` : 'Due today'}</small></div><button className={`small-action ${alreadyGiven?'done':''}`} disabled={alreadyGiven} onClick={() => markGiven(m)}>{alreadyGiven ? 'Given' : 'Given today'}</button></div>})}</GlassCard>}
         <div className="section-heading health-heading"><div><span className="eyebrow">A HEALTHY LITTLE HABIT</span><h2>Health overview</h2></div><span className="week-chip"><Activity size={13}/> Weekly</span></div>
         <GlassCard className="weight-card"><div className="weight-topline"><div className="weight-title"><div className="feature-icon sage"><Scale size={19}/></div><div><strong>Weight tracker</strong><small>Weekly measurement</small></div></div><button className="text-link" onClick={() => setTab('Profile')}>History <ChevronRight size={14}/></button></div><div className="weight-reading"><div><div className="weight-number">{latestWeight ? latestWeight.value.toFixed(2) : '—'}<span> kg</span></div><small>{latestWeight ? `Last recorded · ${formatDate(latestWeight.date)}` : 'No measurements recorded yet'}</small></div><div className="weight-change"><span className="change-dot"/> Real records</div></div>{weightSeries.length > 0 ? <div className="weight-chart-wrap"><div className="weight-chart-heading"><span>Weight history</span><small>Last {weightSeries.length} records</small></div><svg className="weight-chart" viewBox="0 0 300 100" role="img" aria-label="Weight history chart"><line x1="8" y1="82" x2="292" y2="82"/><line x1="8" y1="50" x2="292" y2="50"/><line x1="8" y1="18" x2="292" y2="18"/>{weightSeries.length > 1 && <polyline points={weightPoints} />}{weightSeries.map((w,i) => { const x=weightSeries.length===1?150:12+i*(276/(weightSeries.length-1)); const y=82-((w.value-weightMin)/Math.max(0.01,weightMax-weightMin))*64; return <circle key={w.id} cx={x} cy={y} r="4"><title>{`${w.value.toFixed(2)} kg · ${formatDate(w.date)}`}</title></circle> })}</svg><div className="weight-chart-labels"><span>{formatDate(weightSeries[0].date)}</span><span>{formatDate(weightSeries[weightSeries.length-1].date)}</span></div></div> : <div className="weight-empty-chart"><Activity size={18}/><span>Your weight trend will appear here after the first measurement.</span></div>}<div className="weight-footer"><div><Clock3 size={15}/><span>Next weigh-in</span><strong>Weekly</strong></div><button className="add-weight" onClick={() => setShowWeightForm(!showWeightForm)}><Plus size={16}/> Add weight</button></div>{showWeightForm && <form className="inline-form" onSubmit={saveWeight}><label>Measurement date</label><input type="date" value={weightDateInput} onChange={e => setWeightDateInput(e.target.value)} required/><label>New measurement (kg)</label><div className="form-row"><input type="number" min="0.1" max="100" step="0.01" value={weightInput} onChange={e => setWeightInput(e.target.value)} required placeholder="e.g. 6.70"/><button className="primary-button">Save</button></div></form>}</GlassCard>
         <div className="section-heading coming-heading"><div><span className="eyebrow">ON YOUR RADAR</span><h2>Coming up</h2></div><button className="text-link" onClick={() => setTab('Calendar')}>Calendar <ChevronRight size={14}/></button></div>
         <GlassCard className="coming-card">{upcoming.length ? upcoming.map(ev => <div className="routine-row" key={ev.id}><div className="feature-icon lavender"><CalendarDays size={18}/></div><div className="row-copy"><strong>{ev.title}</strong><small>{formatDate(ev.date)} · {ev.kind}{ev.note ? ` · ${ev.note}` : ''}</small></div></div>) : <p className="page-note">No upcoming events yet. Add a medication date or care event in Calendar.</p>}</GlassCard>
       </>}
       {tab === 'Meds' && <Page title="Medications" subtitle="Medication schedule and dose history.">
-        {data.meds.map(m => <GlassCard className="list-card" key={m.id}><div className="list-card-top"><div className="feature-icon sand"><Pill size={20}/></div><div className="row-copy"><strong>{m.name}</strong><small>Every {m.intervalDays} days · {m.doseHistory.length} recorded doses</small></div><button className="small-action" onClick={() => update({ meds: data.meds.filter(x => x.id !== m.id) })} aria-label={`Delete ${m.name}`}><Trash2 size={15}/></button></div><div className="soft-divider"/><div className="detail-line"><span>Last given</span><strong>{formatDate(m.lastGiven)}</strong></div><div className="detail-line"><span>Next dose</span><strong>{m.lastGiven ? formatDate(plusDays(m.lastGiven,m.intervalDays)) : 'Add last dose date'}</strong></div>{!m.lastGiven && <label className="inline-date">Last given date<input type="date" value={m.lastGiven} onChange={e => update({ meds: data.meds.map(x => x.id === m.id ? {...x,lastGiven:e.target.value} : x) })}/></label>}<button className="primary-button full-button" disabled={m.doseHistory.some(d => d.date === todayISO())} onClick={() => markGiven(m)}><CircleCheck size={15}/> {m.doseHistory.some(d => d.date === todayISO()) ? 'Given today' : 'Mark as given today'}</button><div className="dose-history"><strong>Recent dose history</strong>{m.doseHistory.length ? [...m.doseHistory].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5).map(d=><div className="detail-line" key={d.id}><span>{formatDate(d.date)}</span><strong>{d.estimated ? 'Estimated' : 'Given'}</strong></div>) : <p className="page-note">No dose history recorded.</p>}</div></GlassCard>)}
+        {data.meds.map(m => <GlassCard className="list-card" key={m.id}><div className="list-card-top"><div className="feature-icon sand"><Pill size={20}/></div><div className="row-copy"><strong>{m.name}</strong><small>{medicationScheduleLabel(m)} · {m.doseHistory.length} recorded doses</small></div><button className="small-action" onClick={() => update({ meds: data.meds.filter(x => x.id !== m.id) })} aria-label={`Delete ${m.name}`}><Trash2 size={15}/></button></div><div className="soft-divider"/><div className="detail-line"><span>Last given</span><strong>{formatDate(m.lastGiven)}</strong></div><div className="detail-line"><span>Next dose</span><strong>{m.lastGiven ? formatDate(nextMedicationDate(m) || '') : 'Add last dose date'}</strong></div>{!m.lastGiven && <label className="inline-date">Last given date<input type="date" value={m.lastGiven} onChange={e => update({ meds: data.meds.map(x => x.id === m.id ? {...x,lastGiven:e.target.value} : x) })}/></label>}<button className="primary-button full-button" disabled={m.doseHistory.some(d => d.date === todayISO())} onClick={() => markGiven(m)}><CircleCheck size={15}/> {m.doseHistory.some(d => d.date === todayISO()) ? 'Given today' : 'Mark as given today'}</button><div className="dose-history"><strong>Recent dose history</strong>{m.doseHistory.length ? [...m.doseHistory].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5).map(d=><div className="detail-line" key={d.id}><span>{formatDate(d.date)}</span><strong>{d.estimated ? 'Estimated' : 'Given'}</strong></div>) : <p className="page-note">No dose history recorded.</p>}</div></GlassCard>)}
         <button className="add-weight add-wide" onClick={() => { setMedFormMessage(''); setShowMedForm(!showMedForm) }}><Plus size={16}/> Add medication</button>
         {showMedForm && <GlassCard><form className="inline-form" onSubmit={addMedication}><label>Medication name</label><input value={medName} onChange={e => setMedName(e.target.value)} required placeholder="Medication name"/><label>Repeat interval (days)</label><input type="number" min="1" value={medInterval} onChange={e => setMedInterval(e.target.value)} required/><label>Last given date (optional)</label><input type="date" value={medLastGiven} onChange={e => setMedLastGiven(e.target.value)}/><button type="submit" className="primary-button">Save medication</button>{medFormMessage && <p className="page-note" role="alert">{medFormMessage}</p>}</form></GlassCard>}
         <p className="page-note">Intervals are scheduling helpers, not veterinary instructions. Confirm each medication's correct schedule with its label or veterinarian.</p>
