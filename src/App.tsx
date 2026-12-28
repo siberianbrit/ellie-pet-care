@@ -71,10 +71,20 @@ export default function App() {
   const medicationEvents = useMemo(() => data.meds.flatMap(m => {
     if (!m.lastGiven) return []
     const firstDue = plusDays(m.lastGiven, m.intervalDays)
-    return Array.from({ length: 6 }, (_, index) => {
-      const date = plusDays(firstDue, m.intervalDays * index)
-      return { id: `next-${m.id}-${index}`, title: m.name, date, kind: 'Medication' as EventKind, note: index === 0 && date < todayISO() ? 'Overdue dose' : 'Scheduled dose' }
+    const overdue = firstDue < todayISO()
+      ? [{ id: `next-${m.id}-overdue`, title: m.name, date: firstDue, kind: 'Medication' as EventKind, note: 'Overdue dose' }]
+      : []
+    let nextDue = firstDue
+    let safety = 0
+    while (nextDue < todayISO() && safety < 5000) {
+      nextDue = plusDays(nextDue, m.intervalDays)
+      safety++
+    }
+    const future = Array.from({ length: 5 }, (_, index) => {
+      const date = plusDays(nextDue, m.intervalDays * index)
+      return { id: `next-${m.id}-${index}`, title: m.name, date, kind: 'Medication' as EventKind, note: 'Scheduled dose' }
     })
+    return [...overdue, ...future]
   }), [data.meds])
   const doseEvents = useMemo(() => data.meds.flatMap(m => m.doseHistory.map(d => ({
     id: `dose-${m.id}-${d.id}`, title: m.name, date: d.date, kind: 'Medication' as EventKind, note: 'Dose recorded', done: true,
