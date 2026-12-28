@@ -100,7 +100,8 @@ export default function App() {
   }, [cloudReady])
 
   useEffect(() => {
-    if (!user || !db) {
+    const firestore = db
+    if (!user || !firestore) {
       setCloudReady(false)
       cloudReadyRef.current = false
       setSyncMessage('')
@@ -109,7 +110,7 @@ export default function App() {
 
     let active = true
     let unsubscribe: (() => void) | undefined
-    const recordRef = doc(db, 'users', user.uid, 'appData', 'main')
+    const recordRef = doc(firestore, 'users', user.uid, 'appData', 'main')
     setCloudReady(false)
     cloudReadyRef.current = false
     setSyncMessage('Connecting to cloud…')
@@ -117,7 +118,7 @@ export default function App() {
     const connect = async () => {
       try {
         const initialLocalData = loadData()
-        const initial = await runTransaction(db, async transaction => {
+        const initial = await runTransaction<typeof defaultData>(firestore, async transaction => {
           const snapshot = await transaction.get(recordRef)
           if (snapshot.exists()) return snapshot.data().data as typeof defaultData
           transaction.set(recordRef, { data: initialLocalData, updatedAt: serverTimestamp() })
@@ -150,12 +151,13 @@ export default function App() {
   }, [user])
 
   useEffect(() => {
-    if (!user || !db || !cloudReady) return
+    const firestore = db
+    if (!user || !firestore || !cloudReady) return
     const json = JSON.stringify(data)
     if (json === lastCloudJson.current) return
     const timeout = window.setTimeout(async () => {
       try {
-        await runTransaction(db, async transaction => {
+        await runTransaction<typeof defaultData>(firestore, async transaction => {
           const recordRef = doc(db, 'users', user.uid, 'appData', 'main')
           transaction.set(recordRef, { data, updatedAt: serverTimestamp() })
         })
