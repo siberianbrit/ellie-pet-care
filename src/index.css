@@ -133,3 +133,36 @@ button { cursor: pointer; }
   .glass-card,.icon-button,.nav-item,.small-action,.add-weight { transition:transform .2s ease,background .2s ease,box-shadow .2s ease; }
   .small-action:active,.add-weight:active,.nav-item:active { transform:scale(.97); }
 }
+/* Calendar, photo editor and real local records */
+.calendar-nav { border:0;background:transparent;color:var(--sage);width:34px;height:34px;display:grid;place-items:center;border-radius:50%; }
+.calendar-day { position:relative;border:0;background:transparent;padding:0;cursor:pointer; }
+.calendar-day.has-event:after { content:'';position:absolute;bottom:1px;left:50%;transform:translateX(-50%);width:5px;height:5px;border-radius:50%;background:#a68d62; }
+.calendar-day.selected.has-event:after { background:white; }
+.calendar-day i { display:none; }
+.calendar-legend { display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:9px;padding-top:3px; }
+.calendar-legend span { display:flex;align-items:center;gap:6px; }
+.legend-dot { width:7px;height:7px;border-radius:50%;display:inline-block;background:#a68d62; }
+.selected-dot { background:#789077; }
+.event-row { display:flex;align-items:center;gap:11px;min-height:58px; }
+.event-row + .event-row { border-top:1px solid rgba(128,145,126,.14); }
+.inline-form select,.inline-form input[type="date"] { width:100%;min-height:42px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.42);padding:0 12px;color:var(--ink);outline:none; }
+.inline-date { display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:10px;color:var(--muted); }
+.inline-date input { max-width:165px;min-height:36px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.42);padding:0 8px;color:var(--ink); }
+.full-button { width:100%;margin-top:5px; }
+.add-wide { width:100%; }
+.profile-photo-button { position:relative;border:0;padding:0;background:transparent;display:block;margin:0 auto 13px;width:112px;height:112px;border-radius:30px;overflow:hidden; }
+.profile-photo { width:100%;height:100%;object-fit:cover;display:block; }
+.profile-photo-button span { position:absolute;bottom:0;left:0;right:0;display:flex;align-items:center;justify-content:center;gap:5px;padding:7px 3px;background:rgba(34,45,36,.68);color:white;font-size:9px; }
+.dark .inline-form select,.dark .inline-date input { background:rgba(255,255,255,.07);color:var(--ink); }
+
+/* Weight trend chart */
+.weight-chart-wrap{margin:8px 0 14px;padding:12px 10px 7px;border-radius:17px;background:rgba(255,255,255,.34);border:1px solid rgba(125,135,115,.10)}
+.weight-chart-heading{display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:var(--text);margin:0 3px 4px}
+.weight-chart-heading small{font-size:10px;font-weight:500;color:var(--muted)}
+.weight-chart{width:100%;height:100px;overflow:visible}
+.weight-chart line{stroke:rgba(115,125,110,.18);stroke-width:1;stroke-dasharray:3 4}
+.weight-chart polyline{fill:none;stroke:#7d9b78;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.weight-chart circle{fill:#7d9b78;stroke:white;stroke-width:2}
+.weight-chart-labels{display:flex;justify-content:space-between;color:var(--muted);font-size:9px;padding:0 2px}
+.weight-empty-chart{display:flex;align-items:center;gap:9px;margin:9px 0 14px;padding:15px;border-radius:15px;background:rgba(255,255,255,.35);color:var(--muted);font-size:11px}
+.dark .weight-chart-wrap,.dark .weight-empty-chart{background:rgba(255,255,255,.04)}

@@ -1,248 +1,112 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import {
-  Activity, CalendarDays, ChevronRight, CircleCheck, Clock3, Heart,
-  House, Moon, PawPrint, Pill, Plus, Scale, Scissors, Settings2,
-  Sparkles, Stethoscope, Sun, UserRound, Weight,
+  Activity, CalendarDays, ChevronLeft, ChevronRight, CircleCheck, Clock3, Heart,
+  House, Moon, PawPrint, Pill, Plus, Scale, Scissors, Settings2, Sparkles,
+  Stethoscope, Sun, UserRound, Trash2, Camera,
 } from 'lucide-react'
 
 type Tab = 'Home' | 'Meds' | 'Calendar' | 'Care' | 'Profile'
-
-const demoWeight = [
-  { label: 'W1', value: 6.90 },
-  { label: 'W2', value: 6.85 },
-  { label: 'W3', value: 6.95 },
-  { label: 'W4', value: 6.70 },
+type EventKind = 'Medication' | 'Dental care' | 'Grooming' | 'Vet visit' | 'Other'
+type CareEvent = { id: string; title: string; date: string; kind: EventKind; note?: string; done?: boolean }
+type Medication = { id: string; name: string; intervalDays: number; lastGiven: string; note?: string }
+type WeightEntry = { id: string; date: string; value: number }
+const STORE = 'ellie-pet-care-v2'
+const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}` }
+const plusDays = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate()+days); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}` }
+const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2,8)}`
+const initialMeds: Medication[] = [
+  { id: 'simparica', name: 'Simparica', intervalDays: 60, lastGiven: '' },
+  { id: 'guard-m', name: 'Guard M', intervalDays: 90, lastGiven: '' },
+  { id: 'drontal', name: 'Drontal', intervalDays: 90, lastGiven: '' },
 ]
-
-function WeightChart() {
-  const values = demoWeight
-  const min = 6.55
-  const max = 7.05
-  const width = 320
-  const height = 126
-  const x = (i: number) => 12 + (i * (width - 24)) / (values.length - 1)
-  const y = (v: number) => 12 + ((max - v) / (max - min)) * 82
-  const points = values.map((p, i) => `${x(i)},${y(p.value)}`).join(' ')
-  const lineCommands = values.map((p, i) => `${i === 0 ? 'M' : 'L'} ${x(i)},${y(p.value)}`).join(' ')
-  const area = `M ${x(0)},${height - 12} ${lineCommands} L ${x(values.length - 1)},${height - 12} Z`
-
-  return (
-    <div className="chart-wrap" aria-label="Demo weight trend chart">
-      <svg viewBox={`0 0 ${width} ${height}`} role="img">
-        <defs>
-          <linearGradient id="weightFill" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="#8ca38a" stopOpacity=".34" />
-            <stop offset="100%" stopColor="#8ca38a" stopOpacity="0" />
-          </linearGradient>
-          <linearGradient id="weightLine" x1="0" x2="1" y1="0" y2="0">
-            <stop offset="0%" stopColor="#a5b49e" />
-            <stop offset="100%" stopColor="#637e68" />
-          </linearGradient>
-        </defs>
-        {[30, 62, 94].map((line) => (
-          <line key={line} x1="8" x2="312" y1={line} y2={line} stroke="#89988b" strokeOpacity=".16" strokeDasharray="3 5" />
-        ))}
-        <path d={area} fill="url(#weightFill)" />
-        <polyline points={points} fill="none" stroke="url(#weightLine)" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
-        {values.map((p, i) => (
-          <g key={p.label}>
-            <circle cx={x(i)} cy={y(p.value)} r={i === values.length - 1 ? 8 : 5} fill="#f7faf4" stroke="#718a72" strokeWidth="2.5" />
-            {i === values.length - 1 && <circle cx={x(i)} cy={y(p.value)} r="13" fill="#8ca38a" opacity=".16" />}
-            <text x={x(i)} y="119" textAnchor="middle" fontSize="10" fill="#829080">{p.label}</text>
-          </g>
-        ))}
-      </svg>
-      <div className="chart-last-value"><span className="pulse-dot" /> Latest · 6.70 kg</div>
-    </div>
-  )
+const DEFAULT_PHOTO = '/ellie-photo.webp'
+const defaultData = { events: [] as CareEvent[], meds: initialMeds, weights: [] as WeightEntry[], photo: DEFAULT_PHOTO, teethDone: '' }
+function loadData(): typeof defaultData {
+  try { const raw = localStorage.getItem(STORE); if (raw) return { ...defaultData, ...JSON.parse(raw) } } catch { /* use defaults */ }
+  return defaultData
 }
-
-function GlassCard({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-  return <section className={`glass-card ${className}`}>{children}</section>
-}
+function formatDate(s: string) { if (!s) return 'Not set'; return new Date(`${s}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) }
+function monthLabel(d: Date) { return d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) }
+function GlassCard({ children, className = '' }: { children: ReactNode; className?: string }) { return <section className={`glass-card ${className}`}>{children}</section> }
+function Page({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) { return <div className="page-view"><div className="page-heading"><h1>{title}</h1><p>{subtitle}</p></div>{children}</div> }
 
 export default function App() {
+  const [data, setData] = useState(loadData)
   const [tab, setTab] = useState<Tab>('Home')
   const [dark, setDark] = useState(false)
-  const [teethDone, setTeethDone] = useState(false)
+  const [month, setMonth] = useState(() => new Date())
+  const [selectedDate, setSelectedDate] = useState(todayISO())
+  const [showEventForm, setShowEventForm] = useState(false)
+  const [eventTitle, setEventTitle] = useState('')
+  const [eventDate, setEventDate] = useState(todayISO())
+  const [eventKind, setEventKind] = useState<EventKind>('Other')
+  const [eventNote, setEventNote] = useState('')
+  const [showMedForm, setShowMedForm] = useState(false)
+  const [medName, setMedName] = useState('')
+  const [medInterval, setMedInterval] = useState('60')
+  const [medLastGiven, setMedLastGiven] = useState('')
+  const [weightInput, setWeightInput] = useState('')
+  const [weightDateInput, setWeightDateInput] = useState(todayISO())
   const [showWeightForm, setShowWeightForm] = useState(false)
-  const [weight, setWeight] = useState('6.70')
-  const [savedWeight, setSavedWeight] = useState('6.70')
-  const [showGroomForm, setShowGroomForm] = useState(false)
-  const [groomDate, setGroomDate] = useState('2026-12-12')
-  const [groomNote, setGroomNote] = useState('')
+  const photoInput = useRef<HTMLInputElement>(null)
 
-  const nav: { name: Tab; icon: typeof House }[] = [
-    { name: 'Home', icon: House },
-    { name: 'Meds', icon: Pill },
-    { name: 'Calendar', icon: CalendarDays },
-    { name: 'Care', icon: Heart },
-    { name: 'Profile', icon: UserRound },
-  ]
+  useEffect(() => { localStorage.setItem(STORE, JSON.stringify(data)) }, [data])
+  const update = (patch: Partial<typeof data>) => setData((d: typeof data) => ({ ...d, ...patch }))
+  const medicationEvents = useMemo(() => data.meds.flatMap(m => {
+    if (!m.lastGiven) return []
+    const next = plusDays(m.lastGiven, m.intervalDays)
+    return [{ id: `next-${m.id}`, title: m.name, date: next, kind: 'Medication' as EventKind, note: 'Scheduled from last recorded dose' }]
+  }), [data.meds])
+  const allEvents = useMemo(() => [...data.events, ...medicationEvents], [data.events, medicationEvents])
+  const selectedEvents = allEvents.filter(e => e.date === selectedDate).sort((a,b) => a.title.localeCompare(b.title))
+  const upcoming = allEvents.filter(e => e.date >= todayISO()).sort((a,b) => a.date.localeCompare(b.date)).slice(0,5)
+  const nav: { name: Tab; icon: typeof House }[] = [ { name: 'Home', icon: House }, { name: 'Meds', icon: Pill }, { name: 'Calendar', icon: CalendarDays }, { name: 'Care', icon: Heart }, { name: 'Profile', icon: UserRound } ]
+  const firstDay = new Date(month.getFullYear(), month.getMonth(), 1)
+  const offset = (firstDay.getDay() + 6) % 7
+  const daysInMonth = new Date(month.getFullYear(), month.getMonth()+1, 0).getDate()
+  const calendarCells = [...Array(offset).fill(null), ...Array.from({length: daysInMonth}, (_,i) => i+1)]
+  const saveEvent = (e: FormEvent) => { e.preventDefault(); if (!eventTitle.trim()) return; update({ events: [...data.events, { id: uid(), title: eventTitle.trim(), date: eventDate, kind: eventKind, note: eventNote.trim() }] }); setSelectedDate(eventDate); setMonth(new Date(`${eventDate}T12:00:00`)); setShowEventForm(false); setEventTitle(''); setEventNote('') }
+  const addMedication = (e: FormEvent) => { e.preventDefault(); if (!medName.trim()) return; update({ meds: [...data.meds, { id: uid(), name: medName.trim(), intervalDays: Math.max(1, Number(medInterval)||1), lastGiven: medLastGiven }] }); setMedName(''); setMedLastGiven(''); setShowMedForm(false) }
+  const saveWeight = (e: FormEvent) => { e.preventDefault(); const value = Number(weightInput); if (!(value > 0) || !weightDateInput) return; update({ weights: [...data.weights, { id: uid(), date: weightDateInput, value }].sort((a,b) => a.date.localeCompare(b.date)) }); setWeightInput(''); setWeightDateInput(todayISO()); setShowWeightForm(false) }
+  const markGiven = (med: Medication) => { const today = todayISO(); update({ meds: data.meds.map(m => m.id === med.id ? { ...m, lastGiven: today } : m), events: [...data.events, { id: uid(), title: med.name, date: today, kind: 'Medication', note: 'Marked as given', done: true }] }) }
+  const handlePhoto = (file?: File) => { if (!file) return; if (!file.type.startsWith('image/')) return; const reader = new FileReader(); reader.onload = () => update({ photo: String(reader.result) }); reader.readAsDataURL(file) }
+  const latestWeight = [...data.weights].sort((a,b) => b.date.localeCompare(a.date))[0]
+  const weightSeries = [...data.weights].sort((a,b) => a.date.localeCompare(b.date)).slice(-8)
+  const weightValues = weightSeries.map(w => w.value)
+  const weightMin = weightValues.length ? Math.min(...weightValues) - 0.15 : 0
+  const weightMax = weightValues.length ? Math.max(...weightValues) + 0.15 : 1
+  const weightPoints = weightSeries.map((w,i) => { const x = weightSeries.length === 1 ? 50 : 12 + i * (276 / (weightSeries.length - 1)); const y = 82 - ((w.value - weightMin) / Math.max(0.01, weightMax - weightMin)) * 64; return `${x},${y}` }).join(' ')
 
-  return (
-    <main className={dark ? 'app-shell dark' : 'app-shell'}>
-      <div className="ambient ambient-one" />
-      <div className="ambient ambient-two" />
-      <div className="app-content">
-        <header className="topbar">
-          <div>
-            <div className="eyebrow">PET CARE COMPANION</div>
-            <div className="brand">ellie<span>.</span></div>
-          </div>
-          <button className="icon-button glass-surface" aria-label="Toggle theme" onClick={() => setDark(!dark)}>
-            {dark ? <Sun size={19} /> : <Moon size={19} />}
-          </button>
-        </header>
-
-        {tab === 'Home' && (
-          <>
-            <section className="hero">
-              <img src="https://images.unsplash.com/photo-1583337130417-3346a1be7dee?auto=format&fit=crop&w=1200&q=85" alt="Dog portrait placeholder" />
-              <div className="hero-shade" />
-              <div className="hero-copy">
-                <span className="hero-kicker">YOUR LITTLE COMPANION</span>
-                <h1>Hello, Ellie.</h1>
-                <p>Let's take care of you today.</p>
-              </div>
-              <div className="hero-glass-mark"><PawPrint size={17} /></div>
-            </section>
-
-            <div className="section-heading">
-              <div><span className="eyebrow">A LITTLE ROUTINE</span><h2>Today's care</h2></div>
-              <span className="date-chip">25 December</span>
-            </div>
-            <GlassCard className="routine-card">
-              <div className="routine-row">
-                <div className="feature-icon sage"><Sparkles size={19} /></div>
-                <div className="row-copy"><strong>Teeth cleaning</strong><small>Every 2 days</small></div>
-                <button className={`small-action ${teethDone ? 'done' : ''}`} onClick={() => setTeethDone(!teethDone)}>
-                  {teethDone ? <><CircleCheck size={14} /> Done</> : 'Complete'}
-                </button>
-              </div>
-              <div className="soft-divider" />
-              <button className="routine-row row-button" onClick={() => setTab('Meds')}>
-                <div className="feature-icon sand"><Pill size={19} /></div>
-                <div className="row-copy"><strong>Medications</strong><small>Check today's schedule</small></div>
-                <ChevronRight className="row-chevron" size={18} />
-              </button>
-            </GlassCard>
-
-            <div className="section-heading health-heading">
-              <div><span className="eyebrow">A HEALTHY LITTLE HABIT</span><h2>Health overview</h2></div>
-              <span className="week-chip"><Activity size={13} /> Weekly</span>
-            </div>
-            <GlassCard className="weight-card">
-              <div className="weight-topline">
-                <div className="weight-title">
-                  <div className="feature-icon sage"><Scale size={19} /></div>
-                  <div><strong>Weight tracker</strong><small>Weekly measurement</small></div>
-                </div>
-                <button className="text-link" onClick={() => setTab('Profile')}>History <ChevronRight size={14} /></button>
-              </div>
-              <div className="weight-reading">
-                <div><div className="weight-number">{savedWeight}<span> kg</span></div><small>Last recorded weight</small></div>
-                <div className="weight-change"><span className="change-dot" /> Latest entry</div>
-              </div>
-              <WeightChart />
-              <div className="weight-footer">
-                <div><Clock3 size={15} /><span>Next weigh-in</span><strong>In 7 days</strong></div>
-                <button className="add-weight" onClick={() => setShowWeightForm(!showWeightForm)}><Plus size={16} /> Add weight</button>
-              </div>
-              {showWeightForm && (
-                <form className="inline-form" onSubmit={(e) => { e.preventDefault(); setSavedWeight(Number(weight).toFixed(2)); setShowWeightForm(false) }}>
-                  <label htmlFor="weight">New measurement (kg)</label>
-                  <div className="form-row">
-                    <input id="weight" type="number" min="0.1" max="100" step="0.01" value={weight} onChange={(e) => setWeight(e.target.value)} required />
-                    <button className="primary-button" type="submit">Save demo</button>
-                  </div>
-                  <small>Demo only — this value will reset when the page reloads.</small>
-                </form>
-              )}
-              <div className="demo-note">Illustrative trend · replace with real measurements later</div>
-            </GlassCard>
-
-            <div className="section-heading coming-heading"><div><span className="eyebrow">ON YOUR RADAR</span><h2>Coming up</h2></div></div>
-            <GlassCard className="coming-card">
-              <button className="routine-row row-button" onClick={() => setTab('Care')}>
-                <div className="feature-icon sand"><Scissors size={19} /></div>
-                <div className="row-copy"><strong>Grooming</strong><small>Last visit · 12 December (demo)</small></div>
-                <ChevronRight className="row-chevron" size={18} />
-              </button>
-              <div className="soft-divider" />
-              <button className="routine-row row-button" onClick={() => setTab('Calendar')}>
-                <div className="feature-icon lavender"><Stethoscope size={19} /></div>
-                <div className="row-copy"><strong>Vet visits</strong><small>Appointments & medical history</small></div>
-                <ChevronRight className="row-chevron" size={18} />
-              </button>
-            </GlassCard>
-          </>
-        )}
-
-        {tab === 'Meds' && (
-          <Page title="Medications" subtitle="Ellie's medication schedule and history.">
-            {['Simparica', 'Guard M', 'Drontal'].map((name, i) => (
-              <GlassCard className="list-card" key={name}>
-                <div className="list-card-top"><div className="feature-icon sand"><Pill size={20} /></div><div className="row-copy"><strong>{name}</strong><small>{['Every 2 months', 'Every 3 months', 'Every 3 months'][i]}</small></div><span className="demo-pill">Demo</span></div>
-                <div className="soft-divider" />
-                <div className="detail-line"><span>Last given</span><strong>To be imported</strong></div>
-                <div className="detail-line"><span>Next dose</span><strong>To be configured</strong></div>
-              </GlassCard>
-            ))}
-            <p className="page-note">Medication history and schedules will be entered after the visual prototype is approved.</p>
-          </Page>
-        )}
-
-        {tab === 'Calendar' && (
-          <Page title="Calendar" subtitle="A clear view of all important dates.">
-            <GlassCard className="calendar-card">
-              <div className="calendar-title"><strong>December 2026</strong><CalendarDays size={19} /></div>
-              <div className="calendar-grid">
-                {['M','T','W','T','F','S','S'].map((d, i) => <span className="weekday" key={`${d}${i}`}>{d}</span>)}
-                {Array.from({ length: 31 }, (_, i) => <span key={i + 1} className={`calendar-day ${i + 1 === 25 ? 'selected' : ''}`}>{i + 1}</span>)}
-              </div>
-            </GlassCard>
-            <GlassCard className="list-card"><strong>Upcoming events</strong><p className="page-note">Your vet visits, medication dates and care routines will appear here.</p></GlassCard>
-          </Page>
-        )}
-
-        {tab === 'Care' && (
-          <Page title="Care & wellness" subtitle="Every little detail matters.">
-            <GlassCard className="care-option"><div className="feature-icon sage"><Sparkles size={20} /></div><div className="row-copy"><strong>Dental care</strong><small>Every 2 days</small></div><span className="demo-pill">Routine</span></GlassCard>
-            <GlassCard className="care-option"><div className="feature-icon sand"><Scissors size={20} /></div><div className="row-copy"><strong>Grooming</strong><small>Visits and salon history</small></div><button className="small-action" onClick={() => setShowGroomForm(!showGroomForm)}>Add visit</button></GlassCard>
-            {showGroomForm && <GlassCard className="list-card"><form className="inline-form" onSubmit={(e) => { e.preventDefault(); setShowGroomForm(false) }}><label htmlFor="groom-date">Visit date</label><input id="groom-date" type="date" value={groomDate} onChange={(e) => setGroomDate(e.target.value)} /><label htmlFor="groom-note">Notes</label><input id="groom-note" value={groomNote} onChange={(e) => setGroomNote(e.target.value)} placeholder="Optional notes" /><button className="primary-button" type="submit">Save demo record</button></form></GlassCard>}
-            <GlassCard className="care-option"><div className="feature-icon lavender"><Heart size={20} /></div><div className="row-copy"><strong>Other care</strong><small>Nails, ears and bathing</small></div><ChevronRight size={18} /></GlassCard>
-          </Page>
-        )}
-
-        {tab === 'Profile' && (
-          <Page title="Ellie's profile" subtitle="A little profile for your best friend.">
-            <GlassCard className="profile-card">
-              <div className="profile-avatar"><PawPrint size={28} /></div>
-              <h2>Ellie</h2><p>Miniature Schnauzer · Female</p>
-              <div className="soft-divider" />
-              <div className="detail-line"><span>Birthday</span><strong>To be added</strong></div>
-              <div className="detail-line"><span>Latest weight</span><strong>{savedWeight} kg</strong></div>
-              <div className="detail-line"><span>Veterinarian</span><strong>To be added</strong></div>
-            </GlassCard>
-            <GlassCard className="list-card"><div className="list-card-top"><Settings2 size={19} /><strong>App preferences</strong></div><button className="theme-toggle" onClick={() => setDark(!dark)}>{dark ? 'Switch to light appearance' : 'Switch to dark appearance'}<ChevronRight size={17} /></button></GlassCard>
-          </Page>
-        )}
-
-        <nav className="bottom-nav" aria-label="Main navigation">
-          {nav.map(({ name, icon: Icon }) => (
-            <button key={name} className={`nav-item ${tab === name ? 'active' : ''}`} onClick={() => setTab(name)}>
-              <Icon size={19} strokeWidth={tab === name ? 2.2 : 1.8} />
-              <span>{name}</span>
-            </button>
-          ))}
-        </nav>
-        <footer className="app-footer">ELLIE <span>·</span> VISUAL PROTOTYPE <span>·</span> DEMO DATA</footer>
-      </div>
-    </main>
-  )
-}
-
-function Page({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
-  return <div className="page-view"><div className="page-heading"><h1>{title}</h1><p>{subtitle}</p></div>{children}</div>
+  return <main className={dark ? 'app-shell dark' : 'app-shell'}>
+    <div className="ambient ambient-one"/><div className="ambient ambient-two"/>
+    <div className="app-content">
+      <header className="topbar"><div><div className="eyebrow">PET CARE COMPANION</div><div className="brand">ellie<span>.</span></div></div><button className="icon-button glass-surface" aria-label="Toggle theme" onClick={() => setDark(!dark)}>{dark ? <Sun size={19}/> : <Moon size={19}/>}</button></header>
+      {tab === 'Home' && <>
+        <section className="hero"><img src={data.photo || DEFAULT_PHOTO} alt="Ellie the Miniature Schnauzer" onError={e => { const img=e.currentTarget; if (img.src !== new URL(DEFAULT_PHOTO, window.location.href).href) img.src=DEFAULT_PHOTO }}/><div className="hero-shade"/><div className="hero-copy"><span className="hero-kicker">YOUR LITTLE COMPANION</span><h1>Hello, Ellie.</h1><p>Let's take care of you today.</p></div><div className="hero-glass-mark"><PawPrint size={17}/></div></section>
+        <div className="section-heading"><div><span className="eyebrow">A LITTLE ROUTINE</span><h2>Today's care</h2></div><span className="date-chip">{formatDate(todayISO())}</span></div>
+        <GlassCard className="routine-card"><div className="routine-row"><div className="feature-icon sage"><Sparkles size={19}/></div><div className="row-copy"><strong>Teeth cleaning</strong><small>Every 2 days · last marked {data.teethDone ? formatDate(data.teethDone) : 'not recorded'}</small></div><button className={`small-action ${data.teethDone === todayISO() ? 'done' : ''}`} onClick={() => update({ teethDone: data.teethDone === todayISO() ? '' : todayISO() })}>{data.teethDone === todayISO() ? <><CircleCheck size={14}/> Done</> : 'Complete'}</button></div><div className="soft-divider"/><button className="routine-row row-button" onClick={() => setTab('Meds')}><div className="feature-icon sand"><Pill size={19}/></div><div className="row-copy"><strong>Medications</strong><small>{data.meds.length} medications · view schedule</small></div><ChevronRight className="row-chevron" size={18}/></button></GlassCard>
+        <div className="section-heading health-heading"><div><span className="eyebrow">A HEALTHY LITTLE HABIT</span><h2>Health overview</h2></div><span className="week-chip"><Activity size={13}/> Weekly</span></div>
+        <GlassCard className="weight-card"><div className="weight-topline"><div className="weight-title"><div className="feature-icon sage"><Scale size={19}/></div><div><strong>Weight tracker</strong><small>Weekly measurement</small></div></div><button className="text-link" onClick={() => setTab('Profile')}>History <ChevronRight size={14}/></button></div><div className="weight-reading"><div><div className="weight-number">{latestWeight ? latestWeight.value.toFixed(2) : '—'}<span> kg</span></div><small>{latestWeight ? `Last recorded · ${formatDate(latestWeight.date)}` : 'No measurements recorded yet'}</small></div><div className="weight-change"><span className="change-dot"/> Real records</div></div>{weightSeries.length > 0 ? <div className="weight-chart-wrap"><div className="weight-chart-heading"><span>Weight history</span><small>Last {weightSeries.length} records</small></div><svg className="weight-chart" viewBox="0 0 300 100" role="img" aria-label="Weight history chart"><line x1="8" y1="82" x2="292" y2="82"/><line x1="8" y1="50" x2="292" y2="50"/><line x1="8" y1="18" x2="292" y2="18"/>{weightSeries.length > 1 && <polyline points={weightPoints} />}{weightSeries.map((w,i) => { const x=weightSeries.length===1?150:12+i*(276/(weightSeries.length-1)); const y=82-((w.value-weightMin)/Math.max(0.01,weightMax-weightMin))*64; return <circle key={w.id} cx={x} cy={y} r="4"><title>{`${w.value.toFixed(2)} kg · ${formatDate(w.date)}`}</title></circle> })}</svg><div className="weight-chart-labels"><span>{formatDate(weightSeries[0].date)}</span><span>{formatDate(weightSeries[weightSeries.length-1].date)}</span></div></div> : <div className="weight-empty-chart"><Activity size={18}/><span>Your weight trend will appear here after the first measurement.</span></div>}<div className="weight-footer"><div><Clock3 size={15}/><span>Next weigh-in</span><strong>Weekly</strong></div><button className="add-weight" onClick={() => setShowWeightForm(!showWeightForm)}><Plus size={16}/> Add weight</button></div>{showWeightForm && <form className="inline-form" onSubmit={saveWeight}><label>Measurement date</label><input type="date" value={weightDateInput} onChange={e => setWeightDateInput(e.target.value)} required/><label>New measurement (kg)</label><div className="form-row"><input type="number" min="0.1" max="100" step="0.01" value={weightInput} onChange={e => setWeightInput(e.target.value)} required placeholder="e.g. 6.70"/><button className="primary-button">Save</button></div></form>}</GlassCard>
+        <div className="section-heading coming-heading"><div><span className="eyebrow">ON YOUR RADAR</span><h2>Coming up</h2></div><button className="text-link" onClick={() => setTab('Calendar')}>Calendar <ChevronRight size={14}/></button></div>
+        <GlassCard className="coming-card">{upcoming.length ? upcoming.map(ev => <div className="routine-row" key={ev.id}><div className="feature-icon lavender"><CalendarDays size={18}/></div><div className="row-copy"><strong>{ev.title}</strong><small>{formatDate(ev.date)} · {ev.kind}</small></div></div>) : <p className="page-note">No upcoming events yet. Add a medication date or care event in Calendar.</p>}</GlassCard>
+      </>}
+      {tab === 'Meds' && <Page title="Medications" subtitle="Medication schedule and dose history.">
+        {data.meds.map(m => <GlassCard className="list-card" key={m.id}><div className="list-card-top"><div className="feature-icon sand"><Pill size={20}/></div><div className="row-copy"><strong>{m.name}</strong><small>Every {m.intervalDays} days</small></div><button className="small-action" onClick={() => update({ meds: data.meds.filter(x => x.id !== m.id) })} aria-label={`Delete ${m.name}`}><Trash2 size={15}/></button></div><div className="soft-divider"/><div className="detail-line"><span>Last given</span><strong>{formatDate(m.lastGiven)}</strong></div><div className="detail-line"><span>Next dose</span><strong>{m.lastGiven ? formatDate(plusDays(m.lastGiven,m.intervalDays)) : 'Add last dose date'}</strong></div>{!m.lastGiven && <label className="inline-date">Last given date<input type="date" value={m.lastGiven} onChange={e => update({ meds: data.meds.map(x => x.id === m.id ? {...x,lastGiven:e.target.value} : x) })}/></label>}<button className="primary-button full-button" onClick={() => markGiven(m)}><CircleCheck size={15}/> Mark as given today</button></GlassCard>)}
+        <button className="add-weight add-wide" onClick={() => setShowMedForm(!showMedForm)}><Plus size={16}/> Add medication</button>
+        {showMedForm && <GlassCard><form className="inline-form" onSubmit={addMedication}><label>Medication name</label><input value={medName} onChange={e => setMedName(e.target.value)} required placeholder="Medication name"/><label>Repeat interval (days)</label><input type="number" min="1" value={medInterval} onChange={e => setMedInterval(e.target.value)} required/><label>Last given date (optional)</label><input type="date" value={medLastGiven} onChange={e => setMedLastGiven(e.target.value)}/><button className="primary-button">Save medication</button></form></GlassCard>}
+        <p className="page-note">Intervals are scheduling helpers, not veterinary instructions. Confirm each medication's correct schedule with its label or veterinarian.</p>
+      </Page>}
+      {tab === 'Calendar' && <Page title="Calendar" subtitle="Medication dates and every important care event.">
+        <GlassCard className="calendar-card"><div className="calendar-title"><button className="calendar-nav" onClick={() => setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))}><ChevronLeft size={18}/></button><strong>{monthLabel(month)}</strong><button className="calendar-nav" onClick={() => setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))}><ChevronRight size={18}/></button></div><div className="calendar-grid">{['M','T','W','T','F','S','S'].map((d,i)=><span className="weekday" key={`${d}${i}`}>{d}</span>)}{calendarCells.map((day,i) => { if (!day) return <span key={`blank-${i}`}/>; const date = `${month.getFullYear()}-${String(month.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`; const has = allEvents.some(e=>e.date===date); return <button key={date} className={`calendar-day ${date===selectedDate?'selected':''} ${has?'has-event':''}`} onClick={()=>setSelectedDate(date)}>{day}<i/></button> })}</div><div className="calendar-legend"><span><i className="legend-dot medication-dot"/> Medication / event</span><span><i className="legend-dot selected-dot"/> Selected day</span></div></GlassCard>
+        <div className="section-heading"><div><span className="eyebrow">SELECTED DAY</span><h2>{formatDate(selectedDate)}</h2></div><button className="small-action" onClick={()=>{setEventDate(selectedDate);setShowEventForm(!showEventForm)}}><Plus size={14}/> Add event</button></div>
+        {showEventForm && <GlassCard><form className="inline-form" onSubmit={saveEvent}><label>Event name</label><input value={eventTitle} onChange={e=>setEventTitle(e.target.value)} required placeholder="e.g. Vet appointment"/><label>Date</label><input type="date" value={eventDate} onChange={e=>setEventDate(e.target.value)} required/><label>Category</label><select value={eventKind} onChange={e=>setEventKind(e.target.value as EventKind)}><option>Medication</option><option>Dental care</option><option>Grooming</option><option>Vet visit</option><option>Other</option></select><label>Notes (optional)</label><input value={eventNote} onChange={e=>setEventNote(e.target.value)} placeholder="Details"/><div className="form-row"><button type="button" className="small-action" onClick={()=>setShowEventForm(false)}>Cancel</button><button className="primary-button">Save event</button></div></form></GlassCard>}
+        <GlassCard className="list-card"><strong>Events on this day</strong>{selectedEvents.length ? selectedEvents.map(ev=><div className="event-row" key={ev.id}><div className="feature-icon sand">{ev.kind==='Medication'?<Pill size={18}/>:ev.kind==='Vet visit'?<Stethoscope size={18}/>:ev.kind==='Grooming'?<Scissors size={18}/>:<CalendarDays size={18}/>}</div><div className="row-copy"><strong>{ev.title}</strong><small>{ev.kind}{ev.note?` · ${ev.note}`:''}</small></div>{ev.id.startsWith('next-') ? <span className="demo-pill">Scheduled</span> : <button className="small-action" onClick={()=>update({events:data.events.filter(x=>x.id!==ev.id)})} aria-label="Delete event"><Trash2 size={14}/></button>}</div>) : <p className="page-note">Nothing planned for this date. Add an event or set a last-dose date in Medications.</p>}</GlassCard>
+      </Page>}
+      {tab === 'Care' && <Page title="Care & wellness" subtitle="Every little detail matters."><GlassCard className="care-option"><div className="feature-icon sage"><Sparkles size={20}/></div><div className="row-copy"><strong>Dental care</strong><small>Every 2 days</small></div><span className="demo-pill">Routine</span></GlassCard><GlassCard className="care-option"><div className="feature-icon sand"><Scissors size={20}/></div><div className="row-copy"><strong>Grooming</strong><small>Visits and salon history</small></div><button className="small-action" onClick={()=>{setTab('Calendar');setEventKind('Grooming');setEventTitle('Grooming');setShowEventForm(true)}}>Add visit</button></GlassCard><GlassCard className="care-option"><div className="feature-icon lavender"><Stethoscope size={20}/></div><div className="row-copy"><strong>Veterinary visits</strong><small>Appointments and medical history</small></div><button className="small-action" onClick={()=>{setTab('Calendar');setEventKind('Vet visit');setEventTitle('Vet visit');setShowEventForm(true)}}>Add visit</button></GlassCard></Page>}
+      {tab === 'Profile' && <Page title="Ellie's profile" subtitle="A little profile for your best friend."><GlassCard className="profile-card"><button className="profile-photo-button" onClick={()=>photoInput.current?.click()}><img className="profile-photo" src={data.photo || DEFAULT_PHOTO} alt="Ellie" onError={e => { const img=e.currentTarget; if (img.src !== new URL(DEFAULT_PHOTO, window.location.href).href) img.src=DEFAULT_PHOTO }}/><span><Camera size={14}/> Change photo</span></button><input ref={photoInput} type="file" accept="image/*" hidden onChange={e=>handlePhoto(e.target.files?.[0])}/><h2>Ellie</h2><p>Miniature Schnauzer · Female</p><div className="soft-divider"/><div className="detail-line"><span>Birthday</span><strong>To be added</strong></div><div className="detail-line"><span>Latest weight</span><strong>{latestWeight?`${latestWeight.value.toFixed(2)} kg · ${formatDate(latestWeight.date)}`:'Not recorded'}</strong></div><div className="detail-line"><span>Veterinarian</span><strong>To be added</strong></div></GlassCard><GlassCard className="list-card"><strong>Weight history</strong>{data.weights.length ? [...data.weights].sort((a,b)=>b.date.localeCompare(a.date)).map(w=><div className="detail-line" key={w.id}><span>{formatDate(w.date)}</span><strong>{w.value.toFixed(2)} kg</strong><button className="small-action" onClick={()=>update({weights:data.weights.filter(x=>x.id!==w.id)})} aria-label="Delete weight entry"><Trash2 size={13}/></button></div>) : <p className="page-note">No weight entries yet.</p>}</GlassCard><GlassCard className="list-card"><div className="list-card-top"><Settings2 size={19}/><strong>App preferences</strong></div><button className="theme-toggle" onClick={()=>setDark(!dark)}>{dark?'Switch to light appearance':'Switch to dark appearance'}<ChevronRight size={17}/></button></GlassCard><p className="page-note">Your entries are currently saved only in this browser on this device. Cloud sync between your phone and your partner's device is the next setup step.</p></Page>}
+      <nav className="bottom-nav" aria-label="Main navigation">{nav.map(({name,icon:Icon})=><button key={name} className={`nav-item ${tab===name?'active':''}`} onClick={()=>setTab(name)}><Icon size={19} strokeWidth={tab===name?2.2:1.8}/><span>{name}</span></button>)}</nav>
+      <footer className="app-footer">ELLIE <span>·</span> PET CARE <span>·</span> LOCAL DATA</footer>
+    </div>
+  </main>
 }
