@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth'
+import { auth, isFirebaseConfigured } from './firebase'
 import {
   Activity, CalendarDays, ChevronLeft, ChevronRight, CircleCheck, Clock3, Heart,
   House, Moon, PawPrint, Pill, Plus, Scale, Scissors, Settings2, Sparkles,
@@ -43,6 +45,12 @@ function GlassCard({ children, className = '' }: { children: ReactNode; classNam
 function Page({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) { return <div className="page-view"><div className="page-heading"><h1>{title}</h1><p>{subtitle}</p></div>{children}</div> }
 
 export default function App() {
+  const [user, setUser] = useState<User | null>(null)
+  const [authReady, setAuthReady] = useState(false)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [authBusy, setAuthBusy] = useState(false)
   const [data, setData] = useState(loadData)
   const [storageWarning, setStorageWarning] = useState(false)
   const [tab, setTab] = useState<Tab>('Home')
@@ -64,9 +72,26 @@ export default function App() {
   const photoInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
+    if (!auth) { setAuthReady(true); return }
+    return onAuthStateChanged(auth, nextUser => { setUser(nextUser); setAuthReady(true) })
+  }, [])
+
+  const handleSignIn = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!auth) return
+    setAuthBusy(true); setAuthError('')
+    try { await signInWithEmailAndPassword(auth, email.trim(), password); setPassword('') }
+    catch { setAuthError('Could not sign in. Check your email and password, then try again.') }
+    finally { setAuthBusy(false) }
+  }
+
+  useEffect(() => {
     try { localStorage.setItem(STORE, JSON.stringify(data)); setStorageWarning(false) }
     catch { setStorageWarning(true) }
   }, [data])
+  if (!authReady) return <main className="app-shell"><div className="app-content"><section className="glass-card" style={{marginTop:'25vh',padding:28,textAlign:'center'}}>Loading Ellie…</section></div></main>
+  if (!isFirebaseConfigured || !auth) return <main className="app-shell"><div className="app-content"><section className="glass-card" style={{marginTop:'20vh',padding:28}}><div className="eyebrow">PET CARE COMPANION</div><h1>ellie<span>.</span></h1><p>Firebase is not configured. Check your local .env.local settings and restart the development server.</p></section></div></main>
+  if (!user) return <main className={dark ? 'app-shell dark' : 'app-shell'}><div className="ambient ambient-one"/><div className="ambient ambient-two"/><div className="app-content"><section className="glass-card" style={{maxWidth:420,margin:'18vh auto 0',padding:28}}><div className="eyebrow">PET CARE COMPANION</div><div className="brand">ellie<span>.</span></div><h2>Welcome back</h2><p>Sign in to access Ellie's care records.</p><form className="inline-form" onSubmit={handleSignIn}><label>Email</label><input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required/><label>Password</label><input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/><button className="primary-button" disabled={authBusy}>{authBusy?'Signing in…':'Sign in'}</button>{authError && <p className="page-note" role="alert">{authError}</p>}</form><p className="page-note">Account creation is disabled in the app. Use the shared account created in Firebase Console.</p></section></div></main>
   const update = (patch: Partial<typeof data>) => setData((d: typeof data) => ({ ...d, ...patch }))
   const medicationEvents = useMemo(() => data.meds.flatMap(m => {
     if (!m.lastGiven) return []
@@ -171,7 +196,7 @@ export default function App() {
         <GlassCard className="list-card"><strong>Events on this day</strong>{selectedEvents.length ? selectedEvents.map(ev=><div className="event-row" key={ev.id}><div className="feature-icon sand">{ev.kind==='Medication'?<Pill size={18}/>:ev.kind==='Vet visit'?<Stethoscope size={18}/>:ev.kind==='Grooming'?<Scissors size={18}/>:<CalendarDays size={18}/>}</div><div className="row-copy"><strong>{ev.title}</strong><small>{ev.kind}{ev.note?` · ${ev.note}`:''}</small></div>{ev.id.startsWith('next-') ? <span className="demo-pill">Scheduled</span> : ev.id.startsWith('dose-') ? <span className="demo-pill">Given</span> : <button className="small-action" onClick={()=>update({events:data.events.filter(x=>x.id!==ev.id)})} aria-label="Delete event"><Trash2 size={14}/></button>}</div>) : <p className="page-note">Nothing planned for this date. Add an event or set a last-dose date in Medications.</p>}</GlassCard>
       </Page>}
       {tab === 'Care' && <Page title="Care & wellness" subtitle="Every little detail matters."><GlassCard className="care-option"><div className="feature-icon sage"><Sparkles size={20}/></div><div className="row-copy"><strong>Dental care</strong><small>Every 2 days · {data.teethHistory.length} recorded cleanings</small></div><span className="demo-pill">Routine</span></GlassCard><GlassCard className="list-card"><strong>Dental care history</strong>{data.teethHistory.length ? [...data.teethHistory].sort((a,b)=>b.localeCompare(a)).map(d=><div className="detail-line" key={d}><span>{formatDate(d)}</span><strong>Completed</strong></div>) : <p className="page-note">No dental care entries yet.</p>}</GlassCard><GlassCard className="care-option"><div className="feature-icon sand"><Scissors size={20}/></div><div className="row-copy"><strong>Grooming</strong><small>Visits and salon history</small></div><button className="small-action" onClick={()=>{setTab('Calendar');setEventKind('Grooming');setEventTitle('Grooming');setShowEventForm(true)}}>Add visit</button></GlassCard><GlassCard className="care-option"><div className="feature-icon lavender"><Stethoscope size={20}/></div><div className="row-copy"><strong>Veterinary visits</strong><small>Appointments and medical history</small></div><button className="small-action" onClick={()=>{setTab('Calendar');setEventKind('Vet visit');setEventTitle('Vet visit');setShowEventForm(true)}}>Add visit</button></GlassCard></Page>}
-      {tab === 'Profile' && <Page title="Ellie's profile" subtitle="A little profile for your best friend."><GlassCard className="profile-card"><button className="profile-photo-button" onClick={()=>photoInput.current?.click()}><img className="profile-photo" src={data.photo || DEFAULT_PHOTO} alt="Ellie" onError={e => { const img=e.currentTarget; if (img.src !== new URL(DEFAULT_PHOTO, window.location.href).href) img.src=DEFAULT_PHOTO }}/><span><Camera size={14}/> Change photo</span></button><input ref={photoInput} type="file" accept="image/*" hidden onChange={e=>handlePhoto(e.target.files?.[0])}/><h2>Ellie</h2><p>Miniature Schnauzer · Female</p><div className="soft-divider"/><div className="detail-line"><span>Birthday</span><strong>To be added</strong></div><div className="detail-line"><span>Latest weight</span><strong>{latestWeight?`${latestWeight.value.toFixed(2)} kg · ${formatDate(latestWeight.date)}`:'Not recorded'}</strong></div><div className="detail-line"><span>Veterinarian</span><strong>To be added</strong></div></GlassCard><GlassCard className="list-card"><strong>Weight history</strong>{data.weights.length ? [...data.weights].sort((a,b)=>b.date.localeCompare(a.date)).map(w=><div className="detail-line" key={w.id}><span>{formatDate(w.date)}</span><strong>{w.value.toFixed(2)} kg</strong><button className="small-action" onClick={()=>update({weights:data.weights.filter(x=>x.id!==w.id)})} aria-label="Delete weight entry"><Trash2 size={13}/></button></div>) : <p className="page-note">No weight entries yet.</p>}</GlassCard><GlassCard className="list-card"><div className="list-card-top"><Settings2 size={19}/><strong>App preferences</strong></div><button className="theme-toggle" onClick={()=>setDark(!dark)}>{dark?'Switch to light appearance':'Switch to dark appearance'}<ChevronRight size={17}/></button></GlassCard><p className="page-note">Your entries are currently saved only in this browser on this device. Cloud sync between your phone and your partner's device is the next setup step.</p></Page>}
+      {tab === 'Profile' && <Page title="Ellie's profile" subtitle="A little profile for your best friend."><GlassCard className="profile-card"><button className="profile-photo-button" onClick={()=>photoInput.current?.click()}><img className="profile-photo" src={data.photo || DEFAULT_PHOTO} alt="Ellie" onError={e => { const img=e.currentTarget; if (img.src !== new URL(DEFAULT_PHOTO, window.location.href).href) img.src=DEFAULT_PHOTO }}/><span><Camera size={14}/> Change photo</span></button><input ref={photoInput} type="file" accept="image/*" hidden onChange={e=>handlePhoto(e.target.files?.[0])}/><h2>Ellie</h2><p>Miniature Schnauzer · Female</p><div className="soft-divider"/><div className="detail-line"><span>Birthday</span><strong>To be added</strong></div><div className="detail-line"><span>Latest weight</span><strong>{latestWeight?`${latestWeight.value.toFixed(2)} kg · ${formatDate(latestWeight.date)}`:'Not recorded'}</strong></div><div className="detail-line"><span>Veterinarian</span><strong>To be added</strong></div></GlassCard><GlassCard className="list-card"><strong>Weight history</strong>{data.weights.length ? [...data.weights].sort((a,b)=>b.date.localeCompare(a.date)).map(w=><div className="detail-line" key={w.id}><span>{formatDate(w.date)}</span><strong>{w.value.toFixed(2)} kg</strong><button className="small-action" onClick={()=>update({weights:data.weights.filter(x=>x.id!==w.id)})} aria-label="Delete weight entry"><Trash2 size={13}/></button></div>) : <p className="page-note">No weight entries yet.</p>}</GlassCard><GlassCard className="list-card"><div className="list-card-top"><Settings2 size={19}/><strong>Account</strong></div><div className="detail-line"><span>Signed in as</span><strong>{user.email}</strong></div><button className="theme-toggle" onClick={()=>auth && signOut(auth)}>Sign out <ChevronRight size={17}/></button></GlassCard><GlassCard className="list-card"><div className="list-card-top"><Settings2 size={19}/><strong>App preferences</strong></div><button className="theme-toggle" onClick={()=>setDark(!dark)}>{dark?'Switch to light appearance':'Switch to dark appearance'}<ChevronRight size={17}/></button></GlassCard><p className="page-note">Your entries are currently saved only in this browser on this device. Cloud sync between your phone and your partner's device is the next setup step.</p></Page>}
       <nav className="bottom-nav" aria-label="Main navigation">{nav.map(({name,icon:Icon})=><button key={name} className={`nav-item ${tab===name?'active':''}`} onClick={()=>setTab(name)}><Icon size={19} strokeWidth={tab===name?2.2:1.8}/><span>{name}</span></button>)}</nav>
       <footer className="app-footer">ELLIE <span>·</span> PET CARE <span>·</span> LOCAL DATA</footer>
     </div>
