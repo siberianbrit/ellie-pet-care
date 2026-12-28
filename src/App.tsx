@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth'
-import { auth, isFirebaseConfigured } from './firebase'
+import { auth, db, isFirebaseConfigured } from './firebase'
+import { doc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore'
 import {
   Activity, CalendarDays, ChevronLeft, ChevronRight, CircleCheck, Clock3, Heart,
   House, Moon, PawPrint, Pill, Plus, Scale, Scissors, Settings2, Sparkles,
@@ -53,6 +54,10 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false)
   const [data, setData] = useState(loadData)
   const [storageWarning, setStorageWarning] = useState(false)
+  const [cloudReady, setCloudReady] = useState(false)
+  const [syncMessage, setSyncMessage] = useState('')
+  const cloudReadyRef = useRef(false)
+  const lastCloudJson = useRef('')
   const [tab, setTab] = useState<Tab>('Home')
   const [dark, setDark] = useState(false)
   const [month, setMonth] = useState(() => new Date())
@@ -89,6 +94,80 @@ export default function App() {
     try { localStorage.setItem(STORE, JSON.stringify(data)); setStorageWarning(false) }
     catch { setStorageWarning(true) }
   }, [data])
+
+  useEffect(() => {
+    cloudReadyRef.current = cloudReady
+  }, [cloudReady])
+
+  useEffect(() => {
+    if (!user || !db) {
+      setCloudReady(false)
+      cloudReadyRef.current = false
+      setSyncMessage('')
+      return
+    }
+
+    let active = true
+    let unsubscribe: (() => void) | undefined
+    const recordRef = doc(db, 'users', user.uid, 'appData', 'main')
+    setCloudReady(false)
+    cloudReadyRef.current = false
+    setSyncMessage('Connecting to cloud…')
+
+    const connect = async () => {
+      try {
+        const initialLocalData = loadData()
+        const initial = await runTransaction(db, async transaction => {
+          const snapshot = await transaction.get(recordRef)
+          if (snapshot.exists()) return snapshot.data().data as typeof defaultData
+          transaction.set(recordRef, { data: initialLocalData, updatedAt: serverTimestamp() })
+          return initialLocalData
+        })
+        if (!active) return
+        setData({ ...defaultData, ...initial })
+        lastCloudJson.current = JSON.stringify(initial)
+        setCloudReady(true)
+        cloudReadyRef.current = true
+        setSyncMessage('Synced')
+        unsubscribe = onSnapshot(recordRef, snapshot => {
+          if (!active || !snapshot.exists()) return
+          const remoteData = snapshot.data().data as typeof defaultData
+          const remoteJson = JSON.stringify(remoteData)
+          if (remoteJson !== lastCloudJson.current) {
+            lastCloudJson.current = remoteJson
+            setData({ ...defaultData, ...remoteData })
+          }
+          setSyncMessage('Synced')
+        }, () => setSyncMessage('Cloud sync error'))
+      } catch (error) {
+        console.error('Firestore connection failed:', error)
+        if (active) setSyncMessage('Cloud connection failed')
+      }
+    }
+
+    void connect()
+    return () => { active = false; unsubscribe?.() }
+  }, [user])
+
+  useEffect(() => {
+    if (!user || !db || !cloudReady) return
+    const json = JSON.stringify(data)
+    if (json === lastCloudJson.current) return
+    const timeout = window.setTimeout(async () => {
+      try {
+        await runTransaction(db, async transaction => {
+          const recordRef = doc(db, 'users', user.uid, 'appData', 'main')
+          transaction.set(recordRef, { data, updatedAt: serverTimestamp() })
+        })
+        lastCloudJson.current = json
+        setSyncMessage('Synced')
+      } catch (error) {
+        console.error('Firestore save failed:', error)
+        setSyncMessage('Cloud save failed')
+      }
+    }, 350)
+    return () => window.clearTimeout(timeout)
+  }, [data, user, cloudReady])
   const update = (patch: Partial<typeof data>) => setData((d: typeof data) => ({ ...d, ...patch }))
   const medicationEvents = useMemo(() => data.meds.flatMap(m => {
     if (!m.lastGiven) return []
@@ -198,7 +277,7 @@ export default function App() {
       {tab === 'Care' && <Page title="Care & wellness" subtitle="Every little detail matters."><GlassCard className="care-option"><div className="feature-icon sage"><Sparkles size={20}/></div><div className="row-copy"><strong>Dental care</strong><small>Every 2 days · {data.teethHistory.length} recorded cleanings</small></div><span className="demo-pill">Routine</span></GlassCard><GlassCard className="list-card"><strong>Dental care history</strong>{data.teethHistory.length ? [...data.teethHistory].sort((a,b)=>b.localeCompare(a)).map(d=><div className="detail-line" key={d}><span>{formatDate(d)}</span><strong>Completed</strong></div>) : <p className="page-note">No dental care entries yet.</p>}</GlassCard><GlassCard className="care-option"><div className="feature-icon sand"><Scissors size={20}/></div><div className="row-copy"><strong>Grooming</strong><small>Visits and salon history</small></div><button className="small-action" onClick={()=>{setTab('Calendar');setEventKind('Grooming');setEventTitle('Grooming');setShowEventForm(true)}}>Add visit</button></GlassCard><GlassCard className="care-option"><div className="feature-icon lavender"><Stethoscope size={20}/></div><div className="row-copy"><strong>Veterinary visits</strong><small>Appointments and medical history</small></div><button className="small-action" onClick={()=>{setTab('Calendar');setEventKind('Vet visit');setEventTitle('Vet visit');setShowEventForm(true)}}>Add visit</button></GlassCard></Page>}
       {tab === 'Profile' && <Page title="Ellie's profile" subtitle="A little profile for your best friend."><GlassCard className="profile-card"><button className="profile-photo-button" onClick={()=>photoInput.current?.click()}><img className="profile-photo" src={data.photo || DEFAULT_PHOTO} alt="Ellie" onError={e => { const img=e.currentTarget; if (img.src !== new URL(DEFAULT_PHOTO, window.location.href).href) img.src=DEFAULT_PHOTO }}/><span><Camera size={14}/> Change photo</span></button><input ref={photoInput} type="file" accept="image/*" hidden onChange={e=>handlePhoto(e.target.files?.[0])}/><h2>Ellie</h2><p>Miniature Schnauzer · Female</p><div className="soft-divider"/><div className="detail-line"><span>Birthday</span><strong>To be added</strong></div><div className="detail-line"><span>Latest weight</span><strong>{latestWeight?`${latestWeight.value.toFixed(2)} kg · ${formatDate(latestWeight.date)}`:'Not recorded'}</strong></div><div className="detail-line"><span>Veterinarian</span><strong>To be added</strong></div></GlassCard><GlassCard className="list-card"><strong>Weight history</strong>{data.weights.length ? [...data.weights].sort((a,b)=>b.date.localeCompare(a.date)).map(w=><div className="detail-line" key={w.id}><span>{formatDate(w.date)}</span><strong>{w.value.toFixed(2)} kg</strong><button className="small-action" onClick={()=>update({weights:data.weights.filter(x=>x.id!==w.id)})} aria-label="Delete weight entry"><Trash2 size={13}/></button></div>) : <p className="page-note">No weight entries yet.</p>}</GlassCard><GlassCard className="list-card"><div className="list-card-top"><Settings2 size={19}/><strong>Account</strong></div><div className="detail-line"><span>Signed in as</span><strong>{user.email}</strong></div><button className="theme-toggle" onClick={()=>auth && signOut(auth)}>Sign out <ChevronRight size={17}/></button></GlassCard><GlassCard className="list-card"><div className="list-card-top"><Settings2 size={19}/><strong>App preferences</strong></div><button className="theme-toggle" onClick={()=>setDark(!dark)}>{dark?'Switch to light appearance':'Switch to dark appearance'}<ChevronRight size={17}/></button></GlassCard><p className="page-note">Your entries are currently saved only in this browser on this device. Cloud sync between your phone and your partner's device is the next setup step.</p></Page>}
       <nav className="bottom-nav" aria-label="Main navigation">{nav.map(({name,icon:Icon})=><button key={name} className={`nav-item ${tab===name?'active':''}`} onClick={()=>setTab(name)}><Icon size={19} strokeWidth={tab===name?2.2:1.8}/><span>{name}</span></button>)}</nav>
-      <footer className="app-footer">ELLIE <span>·</span> PET CARE <span>·</span> LOCAL DATA</footer>
+      <footer className="app-footer">ELLIE <span>·</span> PET CARE <span>·</span> {user && cloudReady ? syncMessage.toUpperCase() : 'LOCAL DATA'}</footer>
     </div>
   </main>
 }
