@@ -71,6 +71,7 @@ export default function App() {
   const [medName, setMedName] = useState('')
   const [medInterval, setMedInterval] = useState('60')
   const [medLastGiven, setMedLastGiven] = useState('')
+  const [medFormMessage, setMedFormMessage] = useState('')
   const [weightInput, setWeightInput] = useState('')
   const [weightDateInput, setWeightDateInput] = useState(todayISO())
   const [showWeightForm, setShowWeightForm] = useState(false)
@@ -204,7 +205,27 @@ export default function App() {
   const daysInMonth = new Date(month.getFullYear(), month.getMonth()+1, 0).getDate()
   const calendarCells = [...Array(offset).fill(null), ...Array.from({length: daysInMonth}, (_,i) => i+1)]
   const saveEvent = (e: FormEvent) => { e.preventDefault(); if (!eventTitle.trim()) return; update({ events: [...data.events, { id: uid(), title: eventTitle.trim(), date: eventDate, kind: eventKind, note: eventNote.trim() }] }); setSelectedDate(eventDate); setMonth(new Date(`${eventDate}T12:00:00`)); setShowEventForm(false); setEventTitle(''); setEventNote('') }
-  const addMedication = (e: FormEvent) => { e.preventDefault(); if (!medName.trim()) return; update({ meds: [...data.meds, { id: uid(), name: medName.trim(), intervalDays: Math.max(1, Number(medInterval)||1), lastGiven: medLastGiven, doseHistory: medLastGiven ? [{ id: uid(), date: medLastGiven }] : [] }] }); setMedName(''); setMedLastGiven(''); setShowMedForm(false) }
+  const addMedication = (e: FormEvent) => {
+    e.preventDefault()
+    const name = medName.trim()
+    const interval = Number(medInterval)
+    if (!name || !Number.isInteger(interval) || interval < 1) {
+      setMedFormMessage('Enter a medication name and a valid interval of at least 1 day.')
+      return
+    }
+    const medication: Medication = {
+      id: uid(),
+      name,
+      intervalDays: interval,
+      lastGiven: medLastGiven,
+      doseHistory: medLastGiven ? [{ id: uid(), date: medLastGiven }] : [],
+    }
+    setData(current => ({ ...current, meds: [...current.meds, medication] }))
+    setMedName('')
+    setMedLastGiven('')
+    setMedFormMessage('')
+    setShowMedForm(false)
+  }
   const saveWeight = (e: FormEvent) => { e.preventDefault(); const value = Number(weightInput); if (!(value > 0) || !weightDateInput) return; update({ weights: [...data.weights, { id: uid(), date: weightDateInput, value }].sort((a,b) => a.date.localeCompare(b.date)) }); setWeightInput(''); setWeightDateInput(todayISO()); setShowWeightForm(false) }
   const markGiven = (med: Medication) => {
     const today = todayISO()
@@ -266,8 +287,8 @@ export default function App() {
       </>}
       {tab === 'Meds' && <Page title="Medications" subtitle="Medication schedule and dose history.">
         {data.meds.map(m => <GlassCard className="list-card" key={m.id}><div className="list-card-top"><div className="feature-icon sand"><Pill size={20}/></div><div className="row-copy"><strong>{m.name}</strong><small>Every {m.intervalDays} days · {m.doseHistory.length} recorded doses</small></div><button className="small-action" onClick={() => update({ meds: data.meds.filter(x => x.id !== m.id) })} aria-label={`Delete ${m.name}`}><Trash2 size={15}/></button></div><div className="soft-divider"/><div className="detail-line"><span>Last given</span><strong>{formatDate(m.lastGiven)}</strong></div><div className="detail-line"><span>Next dose</span><strong>{m.lastGiven ? formatDate(plusDays(m.lastGiven,m.intervalDays)) : 'Add last dose date'}</strong></div>{!m.lastGiven && <label className="inline-date">Last given date<input type="date" value={m.lastGiven} onChange={e => update({ meds: data.meds.map(x => x.id === m.id ? {...x,lastGiven:e.target.value} : x) })}/></label>}<button className="primary-button full-button" disabled={m.doseHistory.some(d => d.date === todayISO())} onClick={() => markGiven(m)}><CircleCheck size={15}/> {m.doseHistory.some(d => d.date === todayISO()) ? 'Given today' : 'Mark as given today'}</button><div className="dose-history"><strong>Recent dose history</strong>{m.doseHistory.length ? [...m.doseHistory].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5).map(d=><div className="detail-line" key={d.id}><span>{formatDate(d.date)}</span><strong>Given</strong></div>) : <p className="page-note">No dose history recorded.</p>}</div></GlassCard>)}
-        <button className="add-weight add-wide" onClick={() => setShowMedForm(!showMedForm)}><Plus size={16}/> Add medication</button>
-        {showMedForm && <GlassCard><form className="inline-form" onSubmit={addMedication}><label>Medication name</label><input value={medName} onChange={e => setMedName(e.target.value)} required placeholder="Medication name"/><label>Repeat interval (days)</label><input type="number" min="1" value={medInterval} onChange={e => setMedInterval(e.target.value)} required/><label>Last given date (optional)</label><input type="date" value={medLastGiven} onChange={e => setMedLastGiven(e.target.value)}/><button className="primary-button">Save medication</button></form></GlassCard>}
+        <button className="add-weight add-wide" onClick={() => { setMedFormMessage(''); setShowMedForm(!showMedForm) }}><Plus size={16}/> Add medication</button>
+        {showMedForm && <GlassCard><form className="inline-form" onSubmit={addMedication}><label>Medication name</label><input value={medName} onChange={e => setMedName(e.target.value)} required placeholder="Medication name"/><label>Repeat interval (days)</label><input type="number" min="1" value={medInterval} onChange={e => setMedInterval(e.target.value)} required/><label>Last given date (optional)</label><input type="date" value={medLastGiven} onChange={e => setMedLastGiven(e.target.value)}/><button type="submit" className="primary-button">Save medication</button>{medFormMessage && <p className="page-note" role="alert">{medFormMessage}</p>}</form></GlassCard>}
         <p className="page-note">Intervals are scheduling helpers, not veterinary instructions. Confirm each medication's correct schedule with its label or veterinarian.</p>
       </Page>}
       {tab === 'Calendar' && <Page title="Calendar" subtitle="Medication dates and every important care event.">
