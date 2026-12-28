@@ -1,0 +1,17 @@
+{
+  "name": "Ellie — Pet Care",
+  "short_name": "Ellie",
+  "description": "A calm companion for Ellie's everyday care.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#e9ede7",
+  "theme_color": "#e9ede7",
+  "icons": [
+    {
+      "src": "/ellie-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
