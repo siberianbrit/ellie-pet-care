@@ -271,9 +271,9 @@ export default function App() {
   const doseEvents = useMemo(() => data.meds.flatMap(m => m.doseHistory.map(d => ({
     id: `dose-${m.id}-${d.id}`, title: m.name, date: d.date, kind: 'Medication' as EventKind, note: d.estimated ? 'Estimated historical dose' : 'Dose recorded', done: true,
   }))), [data.meds])
-  const dentalNextDate = data.teethHistory.length
-    ? plusDays([...data.teethHistory].sort().at(-1) as string, 2)
-    : todayISO()
+  const dentalHistorySorted = [...data.teethHistory].sort()
+  const dentalLastDate = dentalHistorySorted[dentalHistorySorted.length - 1]
+  const dentalNextDate = dentalLastDate ? plusDays(dentalLastDate, 2) : todayISO()
   const dentalDueToday = dentalNextDate <= todayISO() && !data.teethHistory.includes(todayISO())
   const todayCareEvents = data.events.filter(event => event.date === todayISO() && !event.done)
   const scheduledDentalEvent: CareEvent[] = dentalNextDate > todayISO()
