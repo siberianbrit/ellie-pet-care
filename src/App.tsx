@@ -58,6 +58,7 @@ export default function App() {
   const [syncMessage, setSyncMessage] = useState('')
   const cloudReadyRef = useRef(false)
   const lastCloudJson = useRef('')
+  const pendingCloudJson = useRef<string | null>(null)
   const [tab, setTab] = useState<Tab>('Home')
   const [dark, setDark] = useState(false)
   const [month, setMonth] = useState(() => new Date())
@@ -135,10 +136,16 @@ export default function App() {
           if (!active || !snapshot.exists()) return
           const remoteData = snapshot.data().data as typeof defaultData
           const remoteJson = JSON.stringify(remoteData)
+          // Do not let an older snapshot overwrite a newer local edit awaiting upload.
+          if (pendingCloudJson.current && remoteJson !== pendingCloudJson.current) {
+            setSyncMessage('Saving…')
+            return
+          }
           if (remoteJson !== lastCloudJson.current) {
             lastCloudJson.current = remoteJson
             setData({ ...defaultData, ...remoteData })
           }
+          if (pendingCloudJson.current === remoteJson) pendingCloudJson.current = null
           setSyncMessage('Synced')
         }, () => setSyncMessage('Cloud sync error'))
       } catch (error) {
@@ -156,6 +163,8 @@ export default function App() {
     if (!user || !firestore || !cloudReady) return
     const json = JSON.stringify(data)
     if (json === lastCloudJson.current) return
+    pendingCloudJson.current = json
+    setSyncMessage('Saving…')
     const timeout = window.setTimeout(async () => {
       try {
         await runTransaction(firestore, async transaction => {
@@ -163,9 +172,11 @@ export default function App() {
           transaction.set(recordRef, { data, updatedAt: serverTimestamp() })
         })
         lastCloudJson.current = json
+        if (pendingCloudJson.current === json) pendingCloudJson.current = null
         setSyncMessage('Synced')
       } catch (error) {
         console.error('Firestore save failed:', error)
+        if (pendingCloudJson.current === json) pendingCloudJson.current = null
         setSyncMessage('Cloud save failed')
       }
     }, 350)
