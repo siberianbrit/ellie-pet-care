@@ -157,8 +157,8 @@ export default function App() {
     if (json === lastCloudJson.current) return
     const timeout = window.setTimeout(async () => {
       try {
-        await runTransaction<typeof defaultData>(firestore, async transaction => {
-          const recordRef = doc(db, 'users', user.uid, 'appData', 'main')
+        await runTransaction(firestore, async transaction => {
+          const recordRef = doc(firestore, 'users', user.uid, 'appData', 'main')
           transaction.set(recordRef, { data, updatedAt: serverTimestamp() })
         })
         lastCloudJson.current = json
