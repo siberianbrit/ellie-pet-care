@@ -376,7 +376,7 @@ export default function App() {
         {todayCareCount > 0 ? <GlassCard className="routine-card">
           {dentalDueToday && <div className="routine-row"><div className="feature-icon sage"><Sparkles size={19}/></div><div className="row-copy"><strong>Teeth cleaning</strong><small>{dentalNextDate < todayISO() ? `Overdue since ${formatDate(dentalNextDate)} · every 2 days` : 'Due today · every 2 days'}</small></div><button className="small-action done" onClick={toggleTeeth}><CircleCheck size={14}/> Done</button></div>}
           {dentalDueToday && (dueMeds.length > 0 || todayCareEvents.length > 0) && <div className="soft-divider"/>}
-          {dueMeds.map((med, index) => {
+          {dueMeds.map((med) => {
             const due = nextMedicationDate(med) || todayISO()
             const overdueDays = Math.max(0, daysBetween(due, todayISO()))
             return <div className="routine-row" key={med.id}>
@@ -385,7 +385,7 @@ export default function App() {
               <button className="small-action" onClick={() => markGiven(med)}>Given</button>
             </div>
           })}
-          {todayCareEvents.map((event, index) => <div className="routine-row" key={event.id}>
+          {todayCareEvents.map((event) => <div className="routine-row" key={event.id}>
             <div className="feature-icon lavender"><CalendarDays size={18}/></div>
             <div className="row-copy"><strong>{event.title}</strong><small>{event.kind}{event.note ? ` · ${event.note}` : ''}</small></div>
             <button className="small-action" onClick={() => markEventDone(event.id)}>Done</button>
