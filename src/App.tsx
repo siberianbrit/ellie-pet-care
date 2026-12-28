@@ -12,7 +12,7 @@ import {
 type Tab = 'Home' | 'Meds' | 'Calendar' | 'Care' | 'Profile'
 type EventKind = 'Medication' | 'Dental care' | 'Grooming' | 'Vet visit' | 'Other'
 type CareEvent = { id: string; title: string; date: string; kind: EventKind; note?: string; done?: boolean }
-type DoseEntry = { id: string; date: string }
+type DoseEntry = { id: string; date: string; estimated?: boolean }
 type Medication = { id: string; name: string; intervalDays: number; lastGiven: string; doseHistory: DoseEntry[]; note?: string }
 type WeightEntry = { id: string; date: string; value: number }
 const STORE = 'ellie-pet-care-v2'
@@ -24,6 +24,27 @@ const initialMeds: Medication[] = [
   { id: 'guard-m', name: 'Guard M', intervalDays: 90, lastGiven: '', doseHistory: [] },
   { id: 'drontal', name: 'Drontal', intervalDays: 90, lastGiven: '', doseHistory: [] },
 ]
+const estimatedDoseDates: Record<string, string[]> = {
+  simparica: ['2025-12-21', '2026-01-21', '2026-03-21', '2026-04-21', '2026-06-21', '2026-07-21', '2026-09-21', '2026-10-21', '2026-12-21'],
+  'guard-m': ['2025-11-21', '2026-02-21', '2026-05-21', '2026-08-21', '2026-11-21'],
+  drontal: ['2026-01-06', '2026-04-06', '2026-07-06', '2026-10-06'],
+}
+function addEstimatedMedicationHistory(source: typeof defaultData): typeof defaultData {
+  let changed = false
+  const meds = source.meds.map(med => {
+    const dates = estimatedDoseDates[med.id]
+    if (!dates?.length) return med
+    const existing = new Set((med.doseHistory || []).map(dose => dose.date))
+    const additions = dates
+      .filter(date => !existing.has(date))
+      .map(date => ({ id: `estimated-${med.id}-${date}`, date, estimated: true }))
+    if (!additions.length) return med
+    changed = true
+    const doseHistory = [...(med.doseHistory || []), ...additions].sort((a, b) => a.date.localeCompare(b.date))
+    return { ...med, doseHistory, lastGiven: doseHistory[doseHistory.length - 1]?.date || med.lastGiven }
+  })
+  return changed ? { ...source, meds } : source
+}
 const DEFAULT_PHOTO = '/ellie-photo.webp'
 const defaultData = { events: [] as CareEvent[], meds: initialMeds, weights: [] as WeightEntry[], photo: DEFAULT_PHOTO, teethDone: '', teethHistory: [] as string[] }
 function loadData(): typeof defaultData {
@@ -122,9 +143,18 @@ export default function App() {
         const initialLocalData = loadData()
         const initial = await runTransaction<typeof defaultData>(firestore, async transaction => {
           const snapshot = await transaction.get(recordRef)
-          if (snapshot.exists()) return snapshot.data().data as typeof defaultData
-          transaction.set(recordRef, { data: initialLocalData, updatedAt: serverTimestamp() })
-          return initialLocalData
+          const storedData = snapshot.exists()
+            ? snapshot.data().data as typeof defaultData
+            : initialLocalData
+          const migratedData = addEstimatedMedicationHistory({
+            ...defaultData,
+            ...storedData,
+            meds: Array.isArray(storedData.meds) ? storedData.meds : defaultData.meds,
+          })
+          if (!snapshot.exists() || migratedData !== storedData) {
+            transaction.set(recordRef, { data: migratedData, updatedAt: serverTimestamp() })
+          }
+          return migratedData
         })
         if (!active) return
         setData({ ...defaultData, ...initial })
@@ -202,7 +232,7 @@ export default function App() {
     return [...overdue, ...future]
   }), [data.meds])
   const doseEvents = useMemo(() => data.meds.flatMap(m => m.doseHistory.map(d => ({
-    id: `dose-${m.id}-${d.id}`, title: m.name, date: d.date, kind: 'Medication' as EventKind, note: 'Dose recorded', done: true,
+    id: `dose-${m.id}-${d.id}`, title: m.name, date: d.date, kind: 'Medication' as EventKind, note: d.estimated ? 'Estimated historical dose' : 'Dose recorded', done: true,
   }))), [data.meds])
   const allEvents = useMemo(() => [...data.events, ...doseEvents, ...medicationEvents], [data.events, doseEvents, medicationEvents])
   const selectedEvents = allEvents.filter(e => e.date === selectedDate).sort((a,b) => a.title.localeCompare(b.title))
@@ -297,7 +327,7 @@ export default function App() {
         <GlassCard className="coming-card">{upcoming.length ? upcoming.map(ev => <div className="routine-row" key={ev.id}><div className="feature-icon lavender"><CalendarDays size={18}/></div><div className="row-copy"><strong>{ev.title}</strong><small>{formatDate(ev.date)} · {ev.kind}{ev.note ? ` · ${ev.note}` : ''}</small></div></div>) : <p className="page-note">No upcoming events yet. Add a medication date or care event in Calendar.</p>}</GlassCard>
       </>}
       {tab === 'Meds' && <Page title="Medications" subtitle="Medication schedule and dose history.">
-        {data.meds.map(m => <GlassCard className="list-card" key={m.id}><div className="list-card-top"><div className="feature-icon sand"><Pill size={20}/></div><div className="row-copy"><strong>{m.name}</strong><small>Every {m.intervalDays} days · {m.doseHistory.length} recorded doses</small></div><button className="small-action" onClick={() => update({ meds: data.meds.filter(x => x.id !== m.id) })} aria-label={`Delete ${m.name}`}><Trash2 size={15}/></button></div><div className="soft-divider"/><div className="detail-line"><span>Last given</span><strong>{formatDate(m.lastGiven)}</strong></div><div className="detail-line"><span>Next dose</span><strong>{m.lastGiven ? formatDate(plusDays(m.lastGiven,m.intervalDays)) : 'Add last dose date'}</strong></div>{!m.lastGiven && <label className="inline-date">Last given date<input type="date" value={m.lastGiven} onChange={e => update({ meds: data.meds.map(x => x.id === m.id ? {...x,lastGiven:e.target.value} : x) })}/></label>}<button className="primary-button full-button" disabled={m.doseHistory.some(d => d.date === todayISO())} onClick={() => markGiven(m)}><CircleCheck size={15}/> {m.doseHistory.some(d => d.date === todayISO()) ? 'Given today' : 'Mark as given today'}</button><div className="dose-history"><strong>Recent dose history</strong>{m.doseHistory.length ? [...m.doseHistory].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5).map(d=><div className="detail-line" key={d.id}><span>{formatDate(d.date)}</span><strong>Given</strong></div>) : <p className="page-note">No dose history recorded.</p>}</div></GlassCard>)}
+        {data.meds.map(m => <GlassCard className="list-card" key={m.id}><div className="list-card-top"><div className="feature-icon sand"><Pill size={20}/></div><div className="row-copy"><strong>{m.name}</strong><small>Every {m.intervalDays} days · {m.doseHistory.length} recorded doses</small></div><button className="small-action" onClick={() => update({ meds: data.meds.filter(x => x.id !== m.id) })} aria-label={`Delete ${m.name}`}><Trash2 size={15}/></button></div><div className="soft-divider"/><div className="detail-line"><span>Last given</span><strong>{formatDate(m.lastGiven)}</strong></div><div className="detail-line"><span>Next dose</span><strong>{m.lastGiven ? formatDate(plusDays(m.lastGiven,m.intervalDays)) : 'Add last dose date'}</strong></div>{!m.lastGiven && <label className="inline-date">Last given date<input type="date" value={m.lastGiven} onChange={e => update({ meds: data.meds.map(x => x.id === m.id ? {...x,lastGiven:e.target.value} : x) })}/></label>}<button className="primary-button full-button" disabled={m.doseHistory.some(d => d.date === todayISO())} onClick={() => markGiven(m)}><CircleCheck size={15}/> {m.doseHistory.some(d => d.date === todayISO()) ? 'Given today' : 'Mark as given today'}</button><div className="dose-history"><strong>Recent dose history</strong>{m.doseHistory.length ? [...m.doseHistory].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5).map(d=><div className="detail-line" key={d.id}><span>{formatDate(d.date)}</span><strong>{d.estimated ? 'Estimated' : 'Given'}</strong></div>) : <p className="page-note">No dose history recorded.</p>}</div></GlassCard>)}
         <button className="add-weight add-wide" onClick={() => { setMedFormMessage(''); setShowMedForm(!showMedForm) }}><Plus size={16}/> Add medication</button>
         {showMedForm && <GlassCard><form className="inline-form" onSubmit={addMedication}><label>Medication name</label><input value={medName} onChange={e => setMedName(e.target.value)} required placeholder="Medication name"/><label>Repeat interval (days)</label><input type="number" min="1" value={medInterval} onChange={e => setMedInterval(e.target.value)} required/><label>Last given date (optional)</label><input type="date" value={medLastGiven} onChange={e => setMedLastGiven(e.target.value)}/><button type="submit" className="primary-button">Save medication</button>{medFormMessage && <p className="page-note" role="alert">{medFormMessage}</p>}</form></GlassCard>}
         <p className="page-note">Intervals are scheduling helpers, not veterinary instructions. Confirm each medication's correct schedule with its label or veterinarian.</p>
@@ -306,7 +336,7 @@ export default function App() {
         <GlassCard className="calendar-card"><div className="calendar-title"><button className="calendar-nav" onClick={() => setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))}><ChevronLeft size={18}/></button><strong>{monthLabel(month)}</strong><button className="calendar-nav" onClick={() => setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))}><ChevronRight size={18}/></button></div><div className="calendar-grid">{['M','T','W','T','F','S','S'].map((d,i)=><span className="weekday" key={`${d}${i}`}>{d}</span>)}{calendarCells.map((day,i) => { if (!day) return <span key={`blank-${i}`}/>; const date = `${month.getFullYear()}-${String(month.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`; const has = allEvents.some(e=>e.date===date); return <button key={date} className={`calendar-day ${date===selectedDate?'selected':''} ${has?'has-event':''}`} onClick={()=>setSelectedDate(date)}>{day}<i/></button> })}</div><div className="calendar-legend"><span><i className="legend-dot medication-dot"/> Medication / event</span><span><i className="legend-dot selected-dot"/> Selected day</span></div></GlassCard>
         <div className="section-heading"><div><span className="eyebrow">SELECTED DAY</span><h2>{formatDate(selectedDate)}</h2></div><button className="small-action" onClick={()=>{setEventDate(selectedDate);setShowEventForm(!showEventForm)}}><Plus size={14}/> Add event</button></div>
         {showEventForm && <GlassCard><form className="inline-form" onSubmit={saveEvent}><label>Event name</label><input value={eventTitle} onChange={e=>setEventTitle(e.target.value)} required placeholder="e.g. Vet appointment"/><label>Date</label><input type="date" value={eventDate} onChange={e=>setEventDate(e.target.value)} required/><label>Category</label><select value={eventKind} onChange={e=>setEventKind(e.target.value as EventKind)}><option>Medication</option><option>Dental care</option><option>Grooming</option><option>Vet visit</option><option>Other</option></select><label>Notes (optional)</label><input value={eventNote} onChange={e=>setEventNote(e.target.value)} placeholder="Details"/><div className="form-row"><button type="button" className="small-action" onClick={()=>setShowEventForm(false)}>Cancel</button><button className="primary-button">Save event</button></div></form></GlassCard>}
-        <GlassCard className="list-card"><strong>Events on this day</strong>{selectedEvents.length ? selectedEvents.map(ev=><div className="event-row" key={ev.id}><div className="feature-icon sand">{ev.kind==='Medication'?<Pill size={18}/>:ev.kind==='Vet visit'?<Stethoscope size={18}/>:ev.kind==='Grooming'?<Scissors size={18}/>:<CalendarDays size={18}/>}</div><div className="row-copy"><strong>{ev.title}</strong><small>{ev.kind}{ev.note?` · ${ev.note}`:''}</small></div>{ev.id.startsWith('next-') ? <span className="demo-pill">Scheduled</span> : ev.id.startsWith('dose-') ? <span className="demo-pill">Given</span> : <button className="small-action" onClick={()=>update({events:data.events.filter(x=>x.id!==ev.id)})} aria-label="Delete event"><Trash2 size={14}/></button>}</div>) : <p className="page-note">Nothing planned for this date. Add an event or set a last-dose date in Medications.</p>}</GlassCard>
+        <GlassCard className="list-card"><strong>Events on this day</strong>{selectedEvents.length ? selectedEvents.map(ev=><div className="event-row" key={ev.id}><div className="feature-icon sand">{ev.kind==='Medication'?<Pill size={18}/>:ev.kind==='Vet visit'?<Stethoscope size={18}/>:ev.kind==='Grooming'?<Scissors size={18}/>:<CalendarDays size={18}/>}</div><div className="row-copy"><strong>{ev.title}</strong><small>{ev.kind}{ev.note?` · ${ev.note}`:''}</small></div>{ev.id.startsWith('next-') ? <span className="demo-pill">Scheduled</span> : ev.id.startsWith('dose-') ? <span className="demo-pill">{ev.note === 'Estimated historical dose' ? 'Estimated' : 'Given'}</span> : <button className="small-action" onClick={()=>update({events:data.events.filter(x=>x.id!==ev.id)})} aria-label="Delete event"><Trash2 size={14}/></button>}</div>) : <p className="page-note">Nothing planned for this date. Add an event or set a last-dose date in Medications.</p>}</GlassCard>
       </Page>}
       {tab === 'Care' && <Page title="Care & wellness" subtitle="Every little detail matters."><GlassCard className="care-option"><div className="feature-icon sage"><Sparkles size={20}/></div><div className="row-copy"><strong>Dental care</strong><small>Every 2 days · {data.teethHistory.length} recorded cleanings</small></div><span className="demo-pill">Routine</span></GlassCard><GlassCard className="list-card"><strong>Dental care history</strong>{data.teethHistory.length ? [...data.teethHistory].sort((a,b)=>b.localeCompare(a)).map(d=><div className="detail-line" key={d}><span>{formatDate(d)}</span><strong>Completed</strong></div>) : <p className="page-note">No dental care entries yet.</p>}</GlassCard><GlassCard className="care-option"><div className="feature-icon sand"><Scissors size={20}/></div><div className="row-copy"><strong>Grooming</strong><small>Visits and salon history</small></div><button className="small-action" onClick={()=>{setTab('Calendar');setEventKind('Grooming');setEventTitle('Grooming');setShowEventForm(true)}}>Add visit</button></GlassCard><GlassCard className="care-option"><div className="feature-icon lavender"><Stethoscope size={20}/></div><div className="row-copy"><strong>Veterinary visits</strong><small>Appointments and medical history</small></div><button className="small-action" onClick={()=>{setTab('Calendar');setEventKind('Vet visit');setEventTitle('Vet visit');setShowEventForm(true)}}>Add visit</button></GlassCard></Page>}
       {tab === 'Profile' && <Page title="Ellie's profile" subtitle="A little profile for your best friend."><GlassCard className="profile-card"><button className="profile-photo-button" onClick={()=>photoInput.current?.click()}><img className="profile-photo" src={data.photo || DEFAULT_PHOTO} alt="Ellie" onError={e => { const img=e.currentTarget; if (img.src !== new URL(DEFAULT_PHOTO, window.location.href).href) img.src=DEFAULT_PHOTO }}/><span><Camera size={14}/> Change photo</span></button><input ref={photoInput} type="file" accept="image/*" hidden onChange={e=>handlePhoto(e.target.files?.[0])}/><h2>Ellie</h2><p>Miniature Schnauzer · Female</p><div className="soft-divider"/><div className="detail-line"><span>Birthday</span><strong>To be added</strong></div><div className="detail-line"><span>Latest weight</span><strong>{latestWeight?`${latestWeight.value.toFixed(2)} kg · ${formatDate(latestWeight.date)}`:'Not recorded'}</strong></div><div className="detail-line"><span>Veterinarian</span><strong>To be added</strong></div></GlassCard><GlassCard className="list-card"><strong>Weight history</strong>{data.weights.length ? [...data.weights].sort((a,b)=>b.date.localeCompare(a.date)).map(w=><div className="detail-line" key={w.id}><span>{formatDate(w.date)}</span><strong>{w.value.toFixed(2)} kg</strong><button className="small-action" onClick={()=>update({weights:data.weights.filter(x=>x.id!==w.id)})} aria-label="Delete weight entry"><Trash2 size={13}/></button></div>) : <p className="page-note">No weight entries yet.</p>}</GlassCard><GlassCard className="list-card"><div className="list-card-top"><Settings2 size={19}/><strong>Account</strong></div><div className="detail-line"><span>Signed in as</span><strong>{user.email}</strong></div><button className="theme-toggle" onClick={()=>auth && signOut(auth)}>Sign out <ChevronRight size={17}/></button></GlassCard><GlassCard className="list-card"><div className="list-card-top"><Settings2 size={19}/><strong>App preferences</strong></div><button className="theme-toggle" onClick={()=>setDark(!dark)}>{dark?'Switch to light appearance':'Switch to dark appearance'}<ChevronRight size={17}/></button></GlassCard><p className="page-note">Your entries are currently saved only in this browser on this device. Cloud sync between your phone and your partner's device is the next setup step.</p></Page>}
