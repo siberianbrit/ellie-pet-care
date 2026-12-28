@@ -166,3 +166,8 @@ button { cursor: pointer; }
 .weight-chart-labels{display:flex;justify-content:space-between;color:var(--muted);font-size:9px;padding:0 2px}
 .weight-empty-chart{display:flex;align-items:center;gap:9px;margin:9px 0 14px;padding:15px;border-radius:15px;background:rgba(255,255,255,.35);color:var(--muted);font-size:11px}
 .dark .weight-chart-wrap,.dark .weight-empty-chart{background:rgba(255,255,255,.04)}
+
+.dose-history{display:flex;flex-direction:column;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid rgba(128,145,126,.14)}
+.dose-history>strong{font-size:11px;color:var(--ink)}
+.dose-history .detail-line{padding:2px 0}
+button:disabled{opacity:.55;cursor:not-allowed;box-shadow:none}
