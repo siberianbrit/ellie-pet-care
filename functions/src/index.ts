@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { initializeApp } from "firebase-admin/app";
-import { getFirestore, Timestamp } from "firebase-admin/firestore";
+import { getFirestore, Timestamp, type DocumentReference } from "firebase-admin/firestore";
 import { getMessaging, type MulticastMessage } from "firebase-admin/messaging";
 import { logger } from "firebase-functions";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -261,7 +261,7 @@ async function sendReminder(
   userId: string,
   reminder: Reminder,
   tokens: string[],
-  deviceRefs: FirebaseFirestore.DocumentReference[],
+  deviceRefs: DocumentReference[],
 ): Promise<boolean> {
   const logRef = db.doc(
     `users/${userId}/notificationLogs/${reminderDocumentId(reminder.key)}`,
@@ -318,7 +318,7 @@ async function sendReminder(
       failureCount += response.failureCount;
       if (response.successCount > 0) sentAny = true;
 
-      const invalidTokens: FirebaseFirestore.DocumentReference[] = [];
+      const invalidTokens: DocumentReference[] = [];
       response.responses.forEach((result, index) => {
         const code = result.error?.code || "";
         if (
