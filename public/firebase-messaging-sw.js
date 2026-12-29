@@ -19,9 +19,10 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
   const messaging = firebase.messaging()
 
   messaging.onBackgroundMessage((payload) => {
-    const title = payload.notification?.title || "Ellie's care reminder"
+    const title = payload.data?.title || payload.notification?.title || "Ellie's care reminder"
     const options = {
-      body: payload.notification?.body || 'A little reminder for Ellie.',
+      body: payload.data?.body || payload.notification?.body || 'A little reminder for Ellie.',
+      tag: payload.data?.reminderKey || undefined,
       icon: '/ellie-icon.png',
       badge: '/ellie-icon.png',
       data: payload.data || {},
