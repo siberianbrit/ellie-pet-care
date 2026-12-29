@@ -1,0 +1,19 @@
+{
+  "name": "ellie-functions",
+  "private": true,
+  "main": "lib/index.js",
+  "engines": {
+    "node": "20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "lint": "echo \"Linting is not configured\""
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.2",
+    "firebase-functions": "^6.0.1"
+  },
+  "devDependencies": {
+    "typescript": "~5.7.2"
+  }
+}
