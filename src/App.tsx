@@ -263,7 +263,7 @@ export default function App() {
     return () => window.clearTimeout(timeout)
   }, [data, user, cloudReady])
   const update = (patch: Partial<typeof data>) => setData((d: typeof data) => ({ ...d, ...patch }))
-  const medicationEvents = useMemo(() => data.meds.flatMap(m => {
+  const medicationEvents = useMemo<CareEvent[]>(() => data.meds.flatMap(m => {
     const firstDue = nextMedicationDate(m)
     if (!firstDue) return []
     const dates: string[] = []
