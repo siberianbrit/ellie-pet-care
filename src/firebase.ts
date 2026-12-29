@@ -22,7 +22,7 @@ export const isFirebaseConfigured = requiredConfig.every(
   (value) => typeof value === 'string' && value.length > 0,
 )
 
-const app = isFirebaseConfigured
+export const app = isFirebaseConfigured
   ? (getApps().length ? getApp() : initializeApp(firebaseConfig))
   : null
 
